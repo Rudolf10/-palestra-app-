@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.1';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -214,16 +214,18 @@ function setTab(tab) { NAV.tab = tab; NAV.stack = [rootFor(tab)]; NAV.riordina =
 function go(s, p = {}) { NAV.stack.push({ s, p }); render(); window.scrollTo(0, 0); }
 function back() { if (NAV.stack.length > 1) NAV.stack.pop(); else NAV.stack = [rootFor(NAV.tab)]; render(); }
 
-function topbar(title, { backBtn = NAV.stack.length > 1 } = {}) {
+function topbar(title, { backBtn = NAV.stack.length > 1, right = '' } = {}) {
   const tb = $('#topbar'); tb.className = backBtn ? 'inline' : 'large';
   tb.innerHTML = backBtn
-    ? `<button class="back" data-act="back"><svg viewBox="0 0 12 20" width="12" height="20"><path d="M10 2L2 10l8 8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Indietro</button><h1>${esc(title)}</h1><span class="spacer"></span>`
+    ? `<button class="back" data-act="back"><svg viewBox="0 0 12 20" width="12" height="20"><path d="M10 2L2 10l8 8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Indietro</button><h1>${esc(title)}</h1><span class="spacer">${right}</span>`
     : `<h1>${esc(title)}</h1>`;
 }
 
 function render() {
   if (NAV.migrazione) { $('#tabbar').hidden = true; $('#view').innerHTML = SCREENS.migrazione(); return; }
   $('#tabbar').hidden = false;
+  document.body.classList.toggle('mano-sx', S.meta.mano === 'sinistra');
+  document.body.classList.toggle('big', S.meta.dim === 'grande');
   if (!TABS.includes(NAV.tab)) NAV.tab = 'oggi';
   if (!NAV.stack.length) NAV.stack = [rootFor(NAV.tab)];
   const cur = NAV.stack[NAV.stack.length - 1];
@@ -347,13 +349,15 @@ SCREENS.workout = ({ id }) => {
         <button class="iconbtn" data-act="moveSv" data-id="${sv.id}" data-d="1" ${i === svolti.length - 1 ? 'disabled' : ''} aria-label="Giù">↓</button>
         <button class="iconbtn link-ss ${linked ? 'on' : ''}" data-act="linkSv" data-id="${sv.id}" ${i === svolti.length - 1 ? 'disabled' : ''} aria-label="Superserie con il successivo">⛓︎</button></div>`;
     }
-    return `<button class="list-item" data-act="go" data-s="exercise" data-sv="${sv.id}">
+    return `<button class="list-item" data-act="openSv" data-sv="${sv.id}">
       <span class="dot ${n ? 'on' : ''}"></span>${ss}
       <div class="grow"><div class="title">${esc(es.nome)}${pr ? ' <span class="pr">PR</span>' : ''}</div><div class="sub">${sub}</div></div>
       ${n ? `<span class="badge done">${n} serie</span>` : ''}${CHEV}</button>`;
   }).join('');
+  const cont = inCorso && !rio ? prossimo(a.id, localStorage.getItem('ultimoSv')) : null;
+  const contBtn = cont ? `<button class="btn primary continua" data-act="openSv" data-sv="${cont.sv.id}">Continua · ${esc(S.esercizi.get(cont.sv.esercizioId)?.nome)}, serie ${cont.n}</button>` : '';
   return `<div class="caption">${inCorso ? `Iniziato alle ${fmtTime(a.inizio)}` : `Modifica · ${fmtDateLong(a.inizio)}`}</div>
-    ${grp(items) || '<div class="empty">Nessun esercizio.</div>'}
+    ${contBtn}${grp(items) || '<div class="empty">Nessun esercizio.</div>'}
     ${rio ? `<div class="footnote">↑↓ cambia l'ordine · ⛓︎ collega in superserie con l'esercizio successivo.</div>
        <button class="btn primary" data-act="toggleRiordina">Fine riordino</button>`
       : grp(rowBtn('Aggiungi esercizio', 'go', `data-s="addExercise" data-id="${a.id}"`) + (svolti.length > 1 ? rowBtn('Riordina / superserie', 'toggleRiordina') : ''))}
@@ -389,18 +393,17 @@ SCREENS.exercise = ({ sv: svId }) => {
   const sv = S.svolti.get(svId); if (!sv) return null;
   const es = S.esercizi.get(sv.esercizioId), a = S.allenamenti.get(sv.allenamentoId);
   if (!es || !a) return null;
-  topbar(es.nome);
+  topbar(es.nome, { right: `<button class="more top" data-act="toFocus" data-sv="${sv.id}">Focus</button>` });
   const uv = ultimaVolta(es.id, a), v = voceScheda(a, es.id), pr = recordDi(sv);
   const tutte = serieDi(sv.id);
   let nLav = 0;
-  const unit = es.tipo === 'corpo' ? 'kg +' : 'kg';
+  const unit = 'kg';
   const sets = tutte.map(x => {
     const risc = x.tipo === 'risc'; if (!risc) nLav++;
     return `
     <div class="set ${x.confermata ? 'confirmed' : ''} ${risc ? 'warmup' : ''}" data-set="${x.id}">
       <div class="set-head"><span class="set-n">${risc ? 'Riscaldamento' : `Serie ${nLav}`}${pr.has(x.id) ? ' <span class="pr">PR</span>' : ''}</span>
-        <span class="set-tools"><button class="pill ${risc ? 'on' : ''}" data-act="toggleRisc" data-id="${x.id}" aria-label="Riscaldamento">R</button>
-        <button class="del" data-act="delSet" data-id="${x.id}">Elimina</button></span></div>
+        <button class="more" data-act="sheetSet" data-id="${x.id}" aria-label="Altre azioni">•••</button></div>
       <div class="set-body"><div class="steppers">
         <div class="stepper"><button data-act="step" data-id="${x.id}" data-f="kg" data-d="-1" aria-label="meno">−</button>
           <label class="field"><input inputmode="decimal" data-input="kg" data-id="${x.id}" value="${x.kg == null ? '' : fmtNum(x.kg, 2)}" placeholder="0"><span class="unit">${unit}</span></label>
@@ -570,6 +573,10 @@ SCREENS.impostazioni = () => {
     ${grp(navRow('Schede', '', 'schede', '', schedeOrdinate().length) + navRow('Catalogo esercizi', '', 'groups', '', S.esercizi.size)
       + `<button class="list-item" data-act="setPeso"><div class="grow title">Peso corporeo</div><span class="value">${pc != null ? `${fmtNum(pc)} kg` : 'non impostato'}</span>${CHEV}</button>`)}
     ${grp(rowBtn('Aggiungi esercizi dal catalogo predefinito', 'catalogoPredefinito'))}
+    <h2>Inserimento</h2>
+    <div class="group">${opzione('Vista', 'vista', [['focus', 'Focus'], ['lista', 'Lista']], 'focus')}
+      ${opzione('Mano', 'mano', [['destra', 'Destra'], ['sinistra', 'Sinistra']], 'destra')}
+      ${opzione('Dimensione', 'dim', [['normale', 'Normale'], ['grande', 'Grande']], 'normale')}</div>
     <h2>Dati</h2>
     ${grp(rowBtn('Backup completo', 'backup') + rowBtn('Ripristina da backup', 'restore') + rowBtn('Esporta CSV per Excel', 'exportCSV'))}
     <div class="footnote">I dati sono salvati solo su questo iPhone. Ultimo backup: ${ub ? fmtDateLong(ub) : 'mai'}.<br>Palestra ${APP_VERSION}</div>`;
@@ -960,12 +967,186 @@ async function ripristina(testo) {
   NAV.migrazione = false; toast('Backup ripristinato'); NAV.sel = []; setTab('impostazioni');
 }
 
+// ---------- Inserimento rapido: vista focus ----------
+const opzione = (label, key, valori, def) => `<div class="list-item opt"><div class="grow title">${label}</div><div class="seg">${valori.map(([v, l]) =>
+  `<button class="${(S.meta[key] || def) === v ? 'on' : ''}" data-act="setOpt" data-k="${key}" data-v="${v}">${l}</button>`).join('')}</div></div>`;
+function sostituisci(s, p) { NAV.stack[NAV.stack.length - 1] = { s, p }; render(); window.scrollTo(0, 0); }
+// Prossima serie da fare: dall'esercizio indicato in avanti nell'ordine dell'allenamento, poi dall'inizio.
+function prossimo(aid, daSvId) {
+  const list = svoltiDi(aid); if (!list.length) return null;
+  const i = Math.max(0, list.findIndex(x => x.id === daSvId));
+  for (let k = 0; k < list.length; k++) {
+    const sv = list[(i + k) % list.length], sets = serieDi(sv.id), j = sets.findIndex(x => !x.confermata);
+    if (j >= 0) return { sv, set: sets[j], n: j + 1 };
+  }
+  return null;
+}
+const strVal = (s, f) => s[f] == null ? '' : f === 'kg' ? fmtNum(s.kg, 2) : String(s.rip);
+function focusState(svId) {
+  const sets = serieDi(svId);
+  let f = NAV.f;
+  if (!f || f.sv !== svId || !S.serie.has(f.setId) || S.serie.get(f.setId).svoltoId !== svId) {
+    const p = sets.find(x => !x.confermata) || sets[sets.length - 1];
+    f = NAV.f = { sv: svId, setId: p?.id, field: 'kg', buf: null, fresh: true };
+  }
+  return f;
+}
+function flash() { const el = $('#flash'); el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
+
+SCREENS.focus = ({ sv: svId }) => {
+  const sv = S.svolti.get(svId); if (!sv) return null;
+  const es = S.esercizi.get(sv.esercizioId), a = S.allenamenti.get(sv.allenamentoId); if (!es || !a) return null;
+  try { localStorage.setItem('ultimoSv', svId); } catch (e) { /* ignora */ }
+  topbar(es.nome, { right: `<button class="more top" data-act="sheetFocus" aria-label="Altre azioni">•••</button>` });
+  const sets = serieDi(svId);
+  if (!sets.length) return `<div class="empty">Nessuna serie.<button class="btn primary" data-act="fAddSet">Aggiungi serie</button></div>`;
+  const f = focusState(svId), cur = S.serie.get(f.setId), iSet = sets.indexOf(cur);
+  const svolti = svoltiDi(a.id), iEs = svolti.indexOf(sv);
+  let tot = 0, conf = 0; svolti.forEach(x => serieDi(x.id).forEach(s => { tot++; if (s.confermata) conf++; }));
+  const uv = ultimaVolta(es.id, a), ref = uv?.sets[iSet], v = voceScheda(a, es.id), pr = recordDi(sv);
+  const risc = cur.tipo === 'risc';
+  const val = fld => (f.field === fld && f.buf != null) ? f.buf : strVal(cur, fld);
+  const box = (fld, unit) => `<button class="vbox ${f.field === fld ? 'on' : ''}" data-act="fField" data-f="${fld}">
+      <span class="vnum">${esc(val(fld)) || '<span class="ph">–</span>'}</span><span class="vunit">${unit}</span></button>`;
+  // scelte rapide
+  const passo = es.passoKg || 2.5;
+  const kgChips = [[`−${fmtNum(passo, 2)}`, 'kgDelta', 'data-d="-1"', false],
+    ...(ref ? [[`= ${fmtNum(ref.kg, 2)}`, 'setVal', `data-f="kg" data-v="${ref.kg}"`, cur.kg === ref.kg]] : []),
+    [`+${fmtNum(passo, 2)}`, 'kgDelta', 'data-d="1"', false]];
+  let ripVals;
+  if (v && !risc) {
+    const r = []; for (let x = v.ripMin; x <= v.ripMax; x++) r.push(x);
+    ripVals = r.length <= 4 ? r : [0, 1, 2, 3].map(k => Math.round(v.ripMin + k * (v.ripMax - v.ripMin) / 3));
+  } else { const b = ref?.rip ?? cur.rip ?? 8; ripVals = [b - 1, b, b + 1].filter(x => x >= 1); }
+  const ripChips = ripVals.map(x => [String(x), 'setVal', `data-f="rip" data-v="${x}"`, cur.rip === x]);
+  const chips = list => list.map(([l, act, attrs, on]) => `<button class="qchip ${on ? 'on' : ''}" data-act="${act}" ${attrs}>${l}</button>`).join('');
+  let nL = 0;
+  const dots = sets.map(x => {
+    const lab = x.tipo === 'risc' ? 'R' : String(++nL);
+    return `<button class="sdot ${x.confermata ? 'done' : ''} ${x.id === cur.id ? 'cur' : ''} ${x.tipo === 'risc' ? 'risc' : ''}" data-act="fSet" data-id="${x.id}">${lab}</button>`;
+  }).join('') + `<button class="sdot add" data-act="fAddSet" aria-label="Aggiungi serie">+</button>`;
+  const tasti = ['1', '2', '3', '4', '5', '6', '7', '8', '9', es.tipo === 'corpo' && f.field === 'kg' ? '±' : (f.field === 'kg' ? ',' : ''), '0', '⌫'];
+  const info = [ref ? `Ultima: <b>${fmtNum(ref.kg, 2)} × ${ref.rip}</b>` : (uv ? 'Ultima: serie non presente' : 'Prima volta'),
+    v ? `Obiettivo ${obiettivo(v)}` : '', es.tipo === 'manubri' ? 'kg per manubrio' : '',
+    es.tipo === 'corpo' ? (a.pesoCorporeo != null ? `PC ${fmtNum(a.pesoCorporeo)} + zavorra` : 'peso corporeo non impostato') : ''].filter(Boolean).join(' · ');
+  return `<div class="focus">
+    <div class="fhead"><span>Es. ${iEs + 1}/${svolti.length} · ${risc ? 'Riscaldamento' : `Serie ${iSet + 1}/${sets.length}`}${pr.has(cur.id) ? ' <span class="pr">PR</span>' : ''}</span>
+      <span>${conf}/${tot} serie</span></div>
+    <div class="fbar"><i style="width:${tot ? (conf / tot * 100).toFixed(1) : 0}%"></i></div>
+    <div class="finfo">${info}</div>
+    <div class="vboxes ${cur.confermata ? 'confirmed' : ''} ${risc ? 'warmup' : ''}">${box('kg', es.tipo === 'corpo' ? 'kg zavorra' : 'kg')}${box('rip', 'rip')}</div>
+    <div class="qrow"><div class="qgroup">${chips(kgChips)}</div><div class="qgroup">${chips(ripChips)}</div></div>
+    <div class="sdots">${dots}</div>
+    <div class="keypad">${tasti.map(k => k ? `<button data-act="key" data-k="${k}">${k}</button>` : '<span></span>').join('')}</div>
+    ${cur.confermata
+      ? `<button class="btn fconfirm done" data-act="fAvanti">Serie confermata · Avanti ›</button>`
+      : `<button class="btn fconfirm" data-act="fConfirm"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Conferma serie</button>`}
+  </div>`;
+};
+
+function avanza(svId) {
+  const sv = S.svolti.get(svId), sets = serieDi(svId);
+  const curId = NAV.f?.setId, i = sets.findIndex(x => x.id === curId);
+  const next = sets.slice(i + 1).find(x => !x.confermata) || sets.find(x => !x.confermata);
+  if (next) { NAV.f = { sv: svId, setId: next.id, field: 'kg', buf: null, fresh: true }; return render(); }
+  const p = prossimo(sv.allenamentoId, svId);
+  if (p) {
+    NAV.f = { sv: p.sv.id, setId: p.set.id, field: 'kg', buf: null, fresh: true };
+    toast(`Avanti: ${S.esercizi.get(p.sv.esercizioId)?.nome}`);
+    return sostituisci('focus', { sv: p.sv.id });
+  }
+  NAV.f = null; toast('Tutte le serie confermate'); back();
+}
+function salvaValore(s, field, v) {
+  const es = S.esercizi.get(S.svolti.get(s.svoltoId).esercizioId);
+  if (v != null) v = field === 'rip' ? Math.min(100, Math.max(0, Math.round(v))) : Math.min(500, Math.max(es.tipo === 'corpo' ? -200 : 0, round(v, 2)));
+  if (s.confermata && valida({ ...s, [field]: v }, es) !== true) return Promise.resolve();
+  return put('serie', { ...s, [field]: v });
+}
+function openSheet(titolo, voci) {
+  const el = $('#sheet');
+  el.innerHTML = `<div class="sheet-bg" data-act="closeSheet"></div><div class="sheet-panel">
+    ${titolo ? `<div class="sheet-title">${esc(titolo)}</div>` : ''}
+    <div class="group">${voci.filter(Boolean).map(([l, act, attrs = '', cls = '']) => rowBtn(l, act, attrs, cls)).join('')}</div>
+    <div class="group">${rowBtn('Chiudi', 'closeSheet', '', 'bold')}</div></div>`;
+  el.hidden = false;
+}
+
+Object.assign(ACTIONS, {
+  openSv(d) { NAV.f = null; go((S.meta.vista || 'focus') === 'lista' ? 'exercise' : 'focus', { sv: d.sv }); },
+  toFocus: d => { NAV.f = null; sostituisci('focus', { sv: d.sv }); },
+  toList: d => sostituisci('exercise', { sv: d.sv }),
+  async setOpt(d) { await setMeta(d.k, d.v); render(); },
+  closeSheet: () => { $('#sheet').hidden = true; },
+  fField(d) { Object.assign(NAV.f, { field: d.f, buf: null, fresh: true }); render(); },
+  fSet(d) { NAV.f = { sv: S.serie.get(d.id).svoltoId, setId: d.id, field: 'kg', buf: null, fresh: true }; render(); },
+  async key(d) {
+    const f = NAV.f, s = S.serie.get(f.setId), fld = f.field, k = d.k;
+    let b = f.fresh ? '' : (f.buf ?? strVal(s, fld));
+    if (k === '⌫') b = f.fresh ? strVal(s, fld).slice(0, -1) : b.slice(0, -1);
+    else if (k === ',') { if (!b.includes(',')) b = (b === '' || b === '-' ? b + '0' : b) + ','; }
+    else if (k === '±') { const base = f.fresh ? strVal(s, fld) : b; b = base.startsWith('-') ? base.slice(1) : '-' + base; }
+    else {
+      const dec = b.includes(',') ? b.split(',')[1].length : 0;
+      if (fld === 'rip' ? b.length < 3 : (b.replace('-', '').length < 6 && dec < 2)) b = (b === '0' ? '' : b === '-0' ? '-' : b) + k;
+    }
+    f.buf = b; f.fresh = false;
+    await salvaValore(s, fld, parseNum(b));
+    render();
+  },
+  async kgDelta(d) {
+    const f = NAV.f, s = S.serie.get(f.setId), es = S.esercizi.get(S.svolti.get(s.svoltoId).esercizioId);
+    const uv = ultimaVolta(es.id, S.allenamenti.get(S.svolti.get(s.svoltoId).allenamentoId));
+    const base = s.kg ?? uv?.sets[serieDi(s.svoltoId).indexOf(s)]?.kg ?? 0;
+    await salvaValore(s, 'kg', base + +d.d * (es.passoKg || 2.5));
+    Object.assign(f, { field: 'kg', buf: null, fresh: true }); render();
+  },
+  async setVal(d) {
+    const f = NAV.f; await salvaValore(S.serie.get(f.setId), d.f, +d.v);
+    Object.assign(f, { field: d.f, buf: null, fresh: true }); render();
+  },
+  async fConfirm() {
+    const f = NAV.f, s = S.serie.get(f.setId), es = S.esercizi.get(S.svolti.get(s.svoltoId).esercizioId);
+    const ok = valida(s, es); if (ok !== true) return toast(ok);
+    await put('serie', { ...s, confermata: true });
+    flash(); avanza(f.sv);
+  },
+  fAvanti() { avanza(NAV.f.sv); },
+  sheetFocus() {
+    const f = NAV.f, s = f && S.serie.get(f.setId), sv = f?.sv || NAV.stack[NAV.stack.length - 1].p.sv;
+    openSheet(s ? `${s.tipo === 'risc' ? 'Riscaldamento' : 'Serie'} ${serieDi(sv).indexOf(s) + 1}` : '', [
+      s && [s.tipo === 'risc' ? 'Segna come serie di lavoro' : 'Segna come riscaldamento', 'toggleRisc', `data-id="${s.id}"`],
+      ['Aggiungi serie', 'fAddSet'],
+      s?.confermata && ['Togli la conferma', 'unconfirm', `data-id="${s.id}"`],
+      s && ['Elimina serie', 'fDelSet', `data-id="${s.id}"`, 'danger'],
+      ['Nota esercizio', 'fNota', `data-sv="${sv}"`],
+      ['Passa alla vista lista', 'toList', `data-sv="${sv}"`]]);
+  },
+  sheetSet(d) {
+    const s = S.serie.get(d.id);
+    openSheet('', [[s.tipo === 'risc' ? 'Segna come serie di lavoro' : 'Segna come riscaldamento', 'toggleRisc', `data-id="${s.id}"`],
+      ['Elimina serie', 'delSet', `data-id="${s.id}"`, 'danger']]);
+  },
+  async fAddSet() {
+    const svId = NAV.stack[NAV.stack.length - 1].p.sv;
+    await ACTIONS.addSet({ id: svId });
+    const sets = serieDi(svId); NAV.f = { sv: svId, setId: sets[sets.length - 1].id, field: 'kg', buf: null, fresh: true }; render();
+  },
+  async fDelSet(d) { NAV.f = null; await ACTIONS.delSet(d); },
+  async unconfirm(d) { await put('serie', { ...S.serie.get(d.id), confermata: false }); render(); },
+  async fNota(d) {
+    const sv = S.svolti.get(d.sv), v = prompt('Nota esercizio', sv.nota || '');
+    if (v != null) { await put('svolti', { ...sv, nota: v.trim() }); toast('Nota salvata'); }
+  },
+});
+
 // ---------- Eventi ----------
 document.addEventListener('click', e => {
   const tabBtn = e.target.closest('#tabbar button');
   if (tabBtn) return setTab(tabBtn.dataset.tab);
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  if (el.closest('#sheet')) $('#sheet').hidden = true;
   const fn = ACTIONS[el.dataset.act];
   if (fn) Promise.resolve(fn(el.dataset)).catch(err => { console.error(err); toast(err.message); });
 });
@@ -1010,4 +1191,4 @@ $('#restoreInput').addEventListener('change', async e => {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 
-window.__palestra = { S, write, buildCSV, buildBackup, ripristina, statsSerie, e1rm, ultimaVolta, recordDi, kgEff }; // per i test
+window.__palestra = { S, write, prossimo, buildCSV, buildBackup, ripristina, statsSerie, e1rm, ultimaVolta, recordDi, kgEff }; // per i test

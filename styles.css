@@ -195,3 +195,75 @@ td.down { color: var(--danger); font-weight: 600; }
 #undo button { color: #0a84ff; font-weight: 600; font-size: 16px; }
 @media (prefers-color-scheme: dark) { #undo { background: #2c2c2e; } }
 #tabbar[hidden], #undo[hidden] { display: none; }
+
+/* ---------- Versione 2.1: inserimento rapido ---------- */
+#topbar .spacer { justify-self: end; padding-right: 8px; }
+.more { color: var(--accent); font-size: 15px; font-weight: 600; letter-spacing: 1px; padding: 6px 8px; border-radius: 8px; }
+.more.top { font-size: 17px; letter-spacing: .5px; }
+.set .more { color: var(--muted); }
+.continua { margin: 0 0 14px; }
+
+/* Interruttori segmentati */
+.opt { min-height: 54px; }
+.seg { display: flex; background: var(--fill); border-radius: 9px; padding: 2px; }
+.seg button { padding: 6px 12px; border-radius: 7px; font-size: 14px; font-weight: 500; color: var(--text); }
+.seg button.on { background: var(--card); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+@media (prefers-color-scheme: dark) { .seg button.on { background: #636366; } }
+
+/* Vista focus */
+.focus { display: flex; flex-direction: column; gap: 10px; }
+.fhead { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); font-weight: 500; margin-top: 2px; }
+.fbar { height: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; }
+.fbar i { display: block; height: 100%; background: var(--ok); transition: width .3s; }
+.finfo { font-size: 15px; color: var(--muted); text-align: center; min-height: 20px; }
+.finfo b { color: var(--text); }
+.vboxes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vbox { background: var(--card); border-radius: 16px; height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  box-shadow: inset 0 0 0 2px transparent; transition: box-shadow .15s, background .2s; }
+.vbox.on { box-shadow: inset 0 0 0 2.5px var(--accent); }
+.vnum { font-size: 44px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.05; }
+.vnum .ph { color: var(--faint); }
+.vunit { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.vboxes.confirmed .vbox { background: var(--ok-soft); }
+.vboxes.warmup .vunit { color: #ff9500; }
+.qrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.qgroup { display: flex; gap: 6px; }
+.qchip { flex: 1; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px; }
+.qchip.on { background: var(--accent); color: #fff; }
+.sdots { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.sdot { width: 36px; height: 36px; border-radius: 50%; font-size: 14px; font-weight: 600; color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--faint); }
+.sdot.done { background: var(--ok); color: #fff; box-shadow: none; }
+.sdot.risc { color: #ff9500; }
+.sdot.done.risc { background: #ff9500; color: #fff; }
+.sdot.cur { box-shadow: 0 0 0 2.5px var(--accent); }
+.sdot.add { color: var(--accent); font-size: 20px; font-weight: 400; }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.keypad button { height: 54px; border-radius: 12px; background: var(--card); font-size: 26px; font-weight: 500; }
+.keypad button:active { background: var(--fill2); }
+.fconfirm { height: 60px; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--ok); color: #fff; font-size: 19px; margin: 2px 0 0; }
+.fconfirm.done { background: var(--accent-soft); color: var(--accent); }
+.fconfirm:active { opacity: .85; }
+#flash { position: fixed; inset: 0; pointer-events: none; z-index: 70; background: var(--ok); opacity: 0; }
+#flash.go { animation: flash .45s ease-out; }
+@keyframes flash { 0% { opacity: .28; } 100% { opacity: 0; } }
+
+/* Menu ⋯ */
+#sheet { position: fixed; inset: 0; z-index: 80; }
+#sheet[hidden] { display: none; }
+.sheet-bg { position: absolute; inset: 0; background: rgba(0,0,0,.35); }
+.sheet-panel { position: absolute; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-width: 620px; margin: 0 auto;
+  animation: sheetup .2s ease-out; }
+.sheet-panel .group { margin-bottom: 8px; border-radius: 14px; }
+.sheet-panel .row-btn { text-align: center; font-size: 19px; min-height: 56px; }
+.sheet-panel .row-btn.bold { font-weight: 600; }
+.sheet-title { text-align: center; color: rgba(255,255,255,.85); font-size: 13px; margin-bottom: 8px; }
+@keyframes sheetup { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* Mano sinistra e dimensione grande */
+body.mano-sx .set-body { flex-direction: row-reverse; }
+body.mano-sx .qrow .qgroup { flex-direction: row-reverse; }
+body.big #view { zoom: 1.18; }
+body.big .keypad button { height: 58px; }
+.field input { flex: 2; }
+.field .unit { flex: 1; min-width: 0; }
+body.big .stepper > button { width: 42px; height: 42px; }
