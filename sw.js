@@ -1,6 +1,6 @@
 // Service worker: rende l'app disponibile offline.
 // Strategia: risponde subito dalla cache e aggiorna la cache in background.
-const VERSION = 'palestra-v1';
+const VERSION = 'palestra-v2';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
