@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.1';
+const APP_VERSION = '2.1.1';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -1188,7 +1188,16 @@ $('#restoreInput').addEventListener('change', async e => {
   if (serveMigrazione()) { if (S.allenamenti.size) NAV.migrazione = true; else await migra(); }
   if (NAV.tab === 'oggi' && NAV.stack[0]?.s === 'oggi' && allenamentoInCorso()) NAV.stack = [rootFor('oggi')];
   render();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // Quando arriva una nuova versione dell'app, ricarica una volta per usarla subito.
+    const avevaController = !!navigator.serviceWorker.controller;
+    let ricaricato = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!avevaController || ricaricato) return;
+      ricaricato = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  }
 })();
 
 window.__palestra = { S, write, prossimo, buildCSV, buildBackup, ripristina, statsSerie, e1rm, ultimaVolta, recordDi, kgEff }; // per i test
