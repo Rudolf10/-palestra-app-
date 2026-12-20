@@ -212,9 +212,6 @@ td.down { color: var(--danger); font-weight: 600; }
 
 /* Vista focus */
 .focus { display: flex; flex-direction: column; gap: 10px; }
-.fhead { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); font-weight: 500; margin-top: 2px; }
-.fbar { height: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; }
-.fbar i { display: block; height: 100%; background: var(--ok); transition: width .3s; }
 .finfo { font-size: 15px; color: var(--muted); text-align: center; min-height: 20px; }
 .finfo b { color: var(--text); }
 .vboxes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -226,10 +223,6 @@ td.down { color: var(--danger); font-weight: 600; }
 .vunit { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .vboxes.confirmed .vbox { background: var(--ok-soft); }
 .vboxes.warmup .vunit { color: #ff9500; }
-.qrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.qgroup { display: flex; gap: 6px; }
-.qchip { flex: 1; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px; }
-.qchip.on { background: var(--accent); color: #fff; }
 .sdots { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 .sdot { width: 36px; height: 36px; border-radius: 50%; font-size: 14px; font-weight: 600; color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--faint); }
 .sdot.done { background: var(--ok); color: #fff; box-shadow: none; }
@@ -261,9 +254,11 @@ td.down { color: var(--danger); font-weight: 600; }
 
 /* Mano sinistra e dimensione grande */
 body.mano-sx .set-body { flex-direction: row-reverse; }
-body.mano-sx .qrow .qgroup { flex-direction: row-reverse; }
 body.big #view { zoom: 1.18; }
 body.big .keypad button { height: 58px; }
 .field input { flex: 2; }
 .field .unit { flex: 1; min-width: 0; }
 body.big .stepper > button { width: 42px; height: 42px; }
+.focus { padding-top: 6px; }
+.finfo { font-size: 16px; padding: 4px 0 2px; }
+.risc-tag { color: #ff9500; font-weight: 600; }

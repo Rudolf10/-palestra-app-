@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.2';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -117,7 +117,9 @@ const TIPI = { bilanciere: 'Bilanciere', manubri: 'Manubri', macchina: 'Macchina
 const PASSO_DEF = { bilanciere: 2.5, manubri: 2, macchina: 5, corpo: 2.5, altro: 2.5 };
 const gruppiOrdinati = (archiviati = false) => [...S.gruppi.values()].filter(g => !!g.archiviato === archiviati).sort(byOrder);
 const eserciziDi = (gid, archiviati = false) => [...S.esercizi.values()].filter(e => e.gruppoId === gid && !!e.archiviato === archiviati).sort(byOrder);
-const schedeOrdinate = (archiviate = false) => [...S.schede.values()].filter(s => !!s.archiviata === archiviate).sort(byOrder);
+const schedeOrdinate = (archiviate = false) => [...S.schede.values()].filter(s => !s.blocco && !!s.archiviata === archiviate).sort(byOrder);
+const bloccoIniziale = () => [...S.schede.values()].find(s => s.blocco);
+const bloccoAttivo = () => { const b = bloccoIniziale(); return b && S.meta.bloccoAttivo !== false && b.voci.some(v => S.esercizi.has(v.esercizioId)) ? b : null; };
 const allenamentoInCorso = () => [...S.allenamenti.values()].find(a => a.stato === 'in_corso');
 const conclusi = () => idx().conclusi;
 const svoltiDi = aid => idx().svByAll.get(aid) || [];
@@ -174,7 +176,8 @@ const riassunto = (sets, conRisc = false) => (conRisc ? sets : lavoro(sets))
   .map(s => `${s.tipo === 'risc' ? 'R ' : ''}${fmtNum(s.kg, 2)}×${s.rip}`).join(' · ');
 const nomeGruppi = ids => ids.map(id => S.gruppi.get(id)?.nome).filter(Boolean).join(' + ') || 'Allenamento';
 const nomeAllenamento = a => (a.schedaId && S.schede.get(a.schedaId)?.nome) || nomeGruppi(a.gruppiIds || []);
-const voceScheda = (a, esId) => a.schedaId ? S.schede.get(a.schedaId)?.voci.find(v => v.esercizioId === esId) : null;
+const voceScheda = (a, esId) => (a.bloccoId && S.schede.get(a.bloccoId)?.voci.find(v => v.esercizioId === esId))
+  || (a.schedaId ? S.schede.get(a.schedaId)?.voci.find(v => v.esercizioId === esId) : null) || null;
 const obiettivo = v => v ? `${v.serie} × ${v.ripMin === v.ripMax ? v.ripMin : `${v.ripMin}-${v.ripMax}`}` : '';
 
 // Superserie: esercizi consecutivi con lo stesso codice "ss" → etichette A1, A2, B1…
@@ -299,6 +302,7 @@ SCREENS.oggi = () => {
     <div class="stat two"><div><span class="sub">Questa settimana</span><b>${sett.length}</b><span class="sub">${sett.length === 1 ? 'allenamento' : 'allenamenti'}</span></div>
       <div><span class="sub">Serie di lavoro</span><b>${serieSett}</b><span class="sub">da lunedì</span></div></div>
     <h2>Schede</h2>${grp(schede) || `<div class="group">${rowBtn('Crea la prima scheda', 'go', 'data-s="schede"')}</div>`}
+    ${bloccoAttivo() ? `<div class="footnote">Blocco iniziale attivo: ${bloccoAttivo().voci.map(v => esc(S.esercizi.get(v.esercizioId)?.nome || '')).filter(Boolean).join(' + ')}</div>` : ''}
     ${gruppi.length ? `<h2>Allenamento libero</h2><div class="chips">${chips}</div>
     <button class="btn ${sel.length ? 'primary' : 'tinted'}" style="margin-top:14px" data-act="startLibero" ${sel.length ? '' : 'disabled'}>
       ${sel.length ? `Inizia · ${plur(nEs, 'esercizio', 'esercizi')}` : 'Scegli uno o più gruppi'}</button>` : ''}`;
@@ -324,9 +328,16 @@ async function avviaAllenamento({ schedaId = null, gruppiIds = [] }) {
     esIds = S.schede.get(schedaId).voci.map(v => v.esercizioId).filter(id => S.esercizi.has(id));
     gruppiIds = [...new Set(esIds.map(id => S.esercizi.get(id).gruppoId))];
   } else esIds = gruppiIds.flatMap(g => eserciziDi(g).map(e => e.id));
-  const a = { id: uid(), inizio: new Date().toISOString(), fine: null, gruppiIds, schedaId, nota: '', stato: 'in_corso', pesoCorporeo: S.meta.pesoCorporeo ?? null };
-  const ops = [['put', 'allenamenti', a]];
-  esIds.forEach((id, i) => ops.push(...opsNuovoSvolto(a, id, i).ops));
+  // Blocco iniziale: in testa a ogni allenamento, collegato in superserie, senza duplicati.
+  const b = bloccoAttivo();
+  const bIds = b ? b.voci.map(v => v.esercizioId).filter(id => S.esercizi.has(id)) : [];
+  const a = { id: uid(), inizio: new Date().toISOString(), fine: null, gruppiIds, schedaId, bloccoId: b?.id || null, nota: '', stato: 'in_corso', pesoCorporeo: S.meta.pesoCorporeo ?? null };
+  const ops = [['put', 'allenamenti', a]], ss = bIds.length > 1 ? uid() : null;
+  [...bIds, ...esIds.filter(id => !bIds.includes(id))].forEach((id, i) => {
+    const r = opsNuovoSvolto(a, id, i);
+    if (i < bIds.length) r.ops[0][2].ss = ss;
+    ops.push(...r.ops);
+  });
   await write(ops);
   NAV.sel = []; setTab('oggi');
 }
@@ -590,7 +601,15 @@ SCREENS.schede = () => {
       <div class="sub">${plur(s.voci.length, 'esercizio', 'esercizi')}</div></button>
       ${n ? `<button class="iconbtn" data-act="moveScheda" data-id="${s.id}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Su">↑</button>
       <button class="iconbtn" data-act="moveScheda" data-id="${s.id}" data-d="1" ${i === n - 1 ? 'disabled' : ''} aria-label="Giù">↓</button>` : CHEV}</div>`;
-  return `${grp(att.map((s, i) => riga(s, i, att.length)).join('') + rowBtn('Nuova scheda', 'addScheda'))}
+  const b = bloccoIniziale();
+  const blocco = b ? `<div class="list-item">
+      <button class="grow link-area" data-act="go" data-s="scheda" data-id="${b.id}"><div class="title">${esc(b.nome)}</div>
+      <div class="sub">${b.voci.length ? b.voci.map(v => esc(S.esercizi.get(v.esercizioId)?.nome || '?')).join(' + ') : 'nessun esercizio'}</div></button>
+      <div class="seg"><button class="${S.meta.bloccoAttivo !== false ? 'on' : ''}" data-act="setBlocco" data-v="1">Attivo</button><button class="${S.meta.bloccoAttivo === false ? 'on' : ''}" data-act="setBlocco" data-v="0">Spento</button></div></div>`
+    : rowBtn('Crea blocco iniziale', 'addBlocco');
+  return `<h2>Blocco iniziale</h2>${grp(blocco)}
+    <div class="footnote">Superserie fissa aggiunta all'inizio di ogni allenamento (scheda o libero).</div>
+    <h2>Schede</h2>${grp(att.map((s, i) => riga(s, i, att.length)).join('') + rowBtn('Nuova scheda', 'addScheda'))}
     ${arch.length ? `<h2>Archiviate</h2>${grp(arch.map(s => riga(s, 0, 0)).join(''))}` : ''}
     <div class="footnote">Una scheda è un programma: esercizi, ordine e obiettivo (serie × ripetizioni).</div>`;
 };
@@ -607,6 +626,9 @@ SCREENS.scheda = ({ id }) => {
       <button class="iconbtn" data-act="moveVoce" data-id="${s.id}" data-i="${i}" data-d="1" ${i === s.voci.length - 1 ? 'disabled' : ''} aria-label="Giù">↓</button></div>`;
   }).join('');
   const usata = [...S.allenamenti.values()].some(a => a.schedaId === s.id);
+  if (s.blocco) return `<h2>Esercizi in superserie</h2>${grp(voci + rowBtn('Aggiungi esercizio', 'go', `data-s="schedaAdd" data-id="${s.id}"`))}
+    <div class="footnote">Gli esercizi vengono eseguiti a giri (A1 → A2 → …). "Serie" = numero di giri. Tocca un esercizio per l'obiettivo.</div>
+    <h2>Blocco</h2>${grp(rowBtn('Rinomina', 'renameScheda', `data-id="${s.id}"`) + rowBtn('Elimina blocco iniziale', 'deleteScheda', `data-id="${s.id}"`, 'danger'))}`;
   return `<h2>Esercizi</h2>${grp(voci + rowBtn('Aggiungi esercizio', 'go', `data-s="schedaAdd" data-id="${s.id}"`))}
     <div class="footnote">Tocca un esercizio per modificare l'obiettivo.</div>
     <h2>Scheda</h2>
@@ -841,6 +863,11 @@ const ACTIONS = {
     await eliminaConAnnulla('Allenamento eliminato', opsEliminaAllenamento(d.id)); back();
   },
   // Schede
+  async addBlocco() {
+    const s = { id: uid(), nome: 'Blocco iniziale', ordine: -1, archiviata: false, blocco: true, voci: [] };
+    await write([['put', 'schede', s], ['put', 'meta', { key: 'bloccoAttivo', value: true }]]); go('scheda', { id: s.id });
+  },
+  async setBlocco(d) { await setMeta('bloccoAttivo', d.v === '1'); render(); },
   async addScheda() {
     const nome = chiediNome('Nome della scheda (es. A – Petto e tricipiti)'); if (!nome) return;
     const s = { id: uid(), nome, ordine: schedeOrdinate().length, archiviata: false, voci: [] };
@@ -1001,41 +1028,23 @@ SCREENS.focus = ({ sv: svId }) => {
   const sets = serieDi(svId);
   if (!sets.length) return `<div class="empty">Nessuna serie.<button class="btn primary" data-act="fAddSet">Aggiungi serie</button></div>`;
   const f = focusState(svId), cur = S.serie.get(f.setId), iSet = sets.indexOf(cur);
-  const svolti = svoltiDi(a.id), iEs = svolti.indexOf(sv);
-  let tot = 0, conf = 0; svolti.forEach(x => serieDi(x.id).forEach(s => { tot++; if (s.confermata) conf++; }));
-  const uv = ultimaVolta(es.id, a), ref = uv?.sets[iSet], v = voceScheda(a, es.id), pr = recordDi(sv);
+  const svolti = svoltiDi(a.id);
+  const uv = ultimaVolta(es.id, a), ref = uv?.sets[iSet], pr = recordDi(sv);
   const risc = cur.tipo === 'risc';
   const val = fld => (f.field === fld && f.buf != null) ? f.buf : strVal(cur, fld);
   const box = (fld, unit) => `<button class="vbox ${f.field === fld ? 'on' : ''}" data-act="fField" data-f="${fld}">
       <span class="vnum">${esc(val(fld)) || '<span class="ph">–</span>'}</span><span class="vunit">${unit}</span></button>`;
-  // scelte rapide
-  const passo = es.passoKg || 2.5;
-  const kgChips = [[`−${fmtNum(passo, 2)}`, 'kgDelta', 'data-d="-1"', false],
-    ...(ref ? [[`= ${fmtNum(ref.kg, 2)}`, 'setVal', `data-f="kg" data-v="${ref.kg}"`, cur.kg === ref.kg]] : []),
-    [`+${fmtNum(passo, 2)}`, 'kgDelta', 'data-d="1"', false]];
-  let ripVals;
-  if (v && !risc) {
-    const r = []; for (let x = v.ripMin; x <= v.ripMax; x++) r.push(x);
-    ripVals = r.length <= 4 ? r : [0, 1, 2, 3].map(k => Math.round(v.ripMin + k * (v.ripMax - v.ripMin) / 3));
-  } else { const b = ref?.rip ?? cur.rip ?? 8; ripVals = [b - 1, b, b + 1].filter(x => x >= 1); }
-  const ripChips = ripVals.map(x => [String(x), 'setVal', `data-f="rip" data-v="${x}"`, cur.rip === x]);
-  const chips = list => list.map(([l, act, attrs, on]) => `<button class="qchip ${on ? 'on' : ''}" data-act="${act}" ${attrs}>${l}</button>`).join('');
   let nL = 0;
   const dots = sets.map(x => {
     const lab = x.tipo === 'risc' ? 'R' : String(++nL);
     return `<button class="sdot ${x.confermata ? 'done' : ''} ${x.id === cur.id ? 'cur' : ''} ${x.tipo === 'risc' ? 'risc' : ''}" data-act="fSet" data-id="${x.id}">${lab}</button>`;
   }).join('') + `<button class="sdot add" data-act="fAddSet" aria-label="Aggiungi serie">+</button>`;
   const tasti = ['1', '2', '3', '4', '5', '6', '7', '8', '9', es.tipo === 'corpo' && f.field === 'kg' ? '±' : (f.field === 'kg' ? ',' : ''), '0', '⌫'];
-  const info = [ref ? `Ultima: <b>${fmtNum(ref.kg, 2)} × ${ref.rip}</b>` : (uv ? 'Ultima: serie non presente' : 'Prima volta'),
-    v ? `Obiettivo ${obiettivo(v)}` : '', es.tipo === 'manubri' ? 'kg per manubrio' : '',
-    es.tipo === 'corpo' ? (a.pesoCorporeo != null ? `PC ${fmtNum(a.pesoCorporeo)} + zavorra` : 'peso corporeo non impostato') : ''].filter(Boolean).join(' · ');
+  const lab = etichetteSuperserie(svolti).get(sv.id);
+  const info = `${lab ? `<span class="ss">${lab}</span> ` : ''}${risc ? '<span class="risc-tag">Riscaldamento</span> · ' : ''}${ref ? `Ultima: <b>${fmtNum(ref.kg, 2)} × ${ref.rip}</b>` : 'Prima volta'}${pr.has(cur.id) ? ' <span class="pr">PR</span>' : ''}`;
   return `<div class="focus">
-    <div class="fhead"><span>Es. ${iEs + 1}/${svolti.length} · ${risc ? 'Riscaldamento' : `Serie ${iSet + 1}/${sets.length}`}${pr.has(cur.id) ? ' <span class="pr">PR</span>' : ''}</span>
-      <span>${conf}/${tot} serie</span></div>
-    <div class="fbar"><i style="width:${tot ? (conf / tot * 100).toFixed(1) : 0}%"></i></div>
     <div class="finfo">${info}</div>
     <div class="vboxes ${cur.confermata ? 'confirmed' : ''} ${risc ? 'warmup' : ''}">${box('kg', es.tipo === 'corpo' ? 'kg zavorra' : 'kg')}${box('rip', 'rip')}</div>
-    <div class="qrow"><div class="qgroup">${chips(kgChips)}</div><div class="qgroup">${chips(ripChips)}</div></div>
     <div class="sdots">${dots}</div>
     <div class="keypad">${tasti.map(k => k ? `<button data-act="key" data-k="${k}">${k}</button>` : '<span></span>').join('')}</div>
     ${cur.confermata
@@ -1047,6 +1056,20 @@ SCREENS.focus = ({ sv: svId }) => {
 function avanza(svId) {
   const sv = S.svolti.get(svId), sets = serieDi(svId);
   const curId = NAV.f?.setId, i = sets.findIndex(x => x.id === curId);
+  // Superserie: si alterna giro per giro (A1 → A2 → A3 → A1 …).
+  const gruppo = sv.ss ? svoltiDi(sv.allenamentoId).filter(x => x.ss === sv.ss) : [];
+  if (gruppo.length > 1) {
+    const g0 = gruppo.indexOf(sv);
+    for (let k = 1; k <= gruppo.length; k++) {
+      const g = gruppo[(g0 + k) % gruppo.length], u = serieDi(g.id).find(x => !x.confermata);
+      if (!u) continue;
+      NAV.f = { sv: g.id, setId: u.id, field: 'kg', buf: null, fresh: true };
+      return g.id === svId ? render() : sostituisci('focus', { sv: g.id });
+    }
+    const p = prossimo(sv.allenamentoId, gruppo[gruppo.length - 1].id);
+    if (p) { NAV.f = { sv: p.sv.id, setId: p.set.id, field: 'kg', buf: null, fresh: true }; toast(`Avanti: ${S.esercizi.get(p.sv.esercizioId)?.nome}`); return sostituisci('focus', { sv: p.sv.id }); }
+    NAV.f = null; toast('Tutte le serie confermate'); return back();
+  }
   const next = sets.slice(i + 1).find(x => !x.confermata) || sets.find(x => !x.confermata);
   if (next) { NAV.f = { sv: svId, setId: next.id, field: 'kg', buf: null, fresh: true }; return render(); }
   const p = prossimo(sv.allenamentoId, svId);
@@ -1093,17 +1116,6 @@ Object.assign(ACTIONS, {
     f.buf = b; f.fresh = false;
     await salvaValore(s, fld, parseNum(b));
     render();
-  },
-  async kgDelta(d) {
-    const f = NAV.f, s = S.serie.get(f.setId), es = S.esercizi.get(S.svolti.get(s.svoltoId).esercizioId);
-    const uv = ultimaVolta(es.id, S.allenamenti.get(S.svolti.get(s.svoltoId).allenamentoId));
-    const base = s.kg ?? uv?.sets[serieDi(s.svoltoId).indexOf(s)]?.kg ?? 0;
-    await salvaValore(s, 'kg', base + +d.d * (es.passoKg || 2.5));
-    Object.assign(f, { field: 'kg', buf: null, fresh: true }); render();
-  },
-  async setVal(d) {
-    const f = NAV.f; await salvaValore(S.serie.get(f.setId), d.f, +d.v);
-    Object.assign(f, { field: d.f, buf: null, fresh: true }); render();
   },
   async fConfirm() {
     const f = NAV.f, s = S.serie.get(f.setId), es = S.esercizi.get(S.svolti.get(s.svoltoId).esercizioId);
