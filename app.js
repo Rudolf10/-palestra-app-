@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -1014,7 +1014,7 @@ function focusState(svId) {
   let f = NAV.f;
   if (!f || f.sv !== svId || !S.serie.has(f.setId) || S.serie.get(f.setId).svoltoId !== svId) {
     const p = sets.find(x => !x.confermata) || sets[sets.length - 1];
-    f = NAV.f = { sv: svId, setId: p?.id, field: 'kg', buf: null, fresh: true };
+    f = NAV.f = { sv: svId, setId: p?.id, field: 'kg', buf: null, fresh: true }; NAV.fMult = 1;
   }
   return f;
 }
@@ -1049,7 +1049,8 @@ SCREENS.focus = ({ sv: svId }) => {
     <div class="keypad">${tasti.map(k => k ? `<button data-act="key" data-k="${k}">${k}</button>` : '<span></span>').join('')}</div>
     ${cur.confermata
       ? `<button class="btn fconfirm done" data-act="fAvanti">Serie confermata · Avanti ›</button>`
-      : `<button class="btn fconfirm" data-act="fConfirm"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Conferma serie</button>`}
+      : `<div class="frow"><button class="mult ${(NAV.fMult || 1) > 1 ? 'on' : ''}" data-act="fMult" aria-label="Numero di serie uguali">×${NAV.fMult || 1}</button>
+        <button class="btn fconfirm" data-act="fConfirm"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>${(NAV.fMult || 1) > 1 ? `Conferma ${NAV.fMult} serie` : 'Conferma serie'}</button></div>`}
   </div>`;
 };
 
@@ -1102,7 +1103,8 @@ Object.assign(ACTIONS, {
   async setOpt(d) { await setMeta(d.k, d.v); render(); },
   closeSheet: () => { $('#sheet').hidden = true; },
   fField(d) { Object.assign(NAV.f, { field: d.f, buf: null, fresh: true }); render(); },
-  fSet(d) { NAV.f = { sv: S.serie.get(d.id).svoltoId, setId: d.id, field: 'kg', buf: null, fresh: true }; render(); },
+  fMult() { NAV.fMult = (NAV.fMult || 1) >= 10 ? 1 : (NAV.fMult || 1) + 1; render(); },
+  fSet(d) { NAV.fMult = 1; NAV.f = { sv: S.serie.get(d.id).svoltoId, setId: d.id, field: 'kg', buf: null, fresh: true }; render(); },
   async key(d) {
     const f = NAV.f, s = S.serie.get(f.setId), fld = f.field, k = d.k;
     let b = f.fresh ? '' : (f.buf ?? strVal(s, fld));
@@ -1120,8 +1122,20 @@ Object.assign(ACTIONS, {
   async fConfirm() {
     const f = NAV.f, s = S.serie.get(f.setId), es = S.esercizi.get(S.svolti.get(s.svoltoId).esercizioId);
     const ok = valida(s, es); if (ok !== true) return toast(ok);
-    await put('serie', { ...s, confermata: true });
-    flash(); avanza(f.sv);
+    // Con ×N la stessa serie (kg, ripetizioni, tipo) viene confermata N volte: usa le serie successive
+    // non confermate e, se non bastano, ne aggiunge di nuove.
+    const n = NAV.fMult || 1; NAV.fMult = 1;
+    const tutte = serieDi(s.svoltoId), dopo = tutte.slice(tutte.indexOf(s) + 1).filter(x => !x.confermata).slice(0, n - 1);
+    const ops = [['put', 'serie', { ...s, confermata: true }]];
+    dopo.forEach(x => ops.push(['put', 'serie', { ...x, kg: s.kg, rip: s.rip, tipo: s.tipo, confermata: true }]));
+    let ultimo = dopo.length ? dopo[dopo.length - 1].id : s.id;
+    for (let k = dopo.length; k < n - 1; k++) {
+      const id = uid(); ultimo = id;
+      ops.push(['put', 'serie', { id, svoltoId: s.svoltoId, n: tutte.length + 1 + k - dopo.length, kg: s.kg, rip: s.rip, tipo: s.tipo, confermata: true }]);
+    }
+    await write(ops);
+    if (n > 1) toast(`${n} serie confermate`);
+    f.setId = ultimo; flash(); avanza(f.sv);
   },
   fAvanti() { avanza(NAV.f.sv); },
   sheetFocus() {

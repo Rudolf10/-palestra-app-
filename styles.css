@@ -262,3 +262,8 @@ body.big .stepper > button { width: 42px; height: 42px; }
 .focus { padding-top: 6px; }
 .finfo { font-size: 16px; padding: 4px 0 2px; }
 .risc-tag { color: #ff9500; font-weight: 600; }
+.frow { display: flex; gap: 10px; align-items: stretch; }
+.frow .fconfirm { flex: 1; margin: 2px 0 0; }
+.mult { flex: none; width: 76px; height: 60px; margin-top: 2px; border-radius: 14px; background: var(--card); font-size: 22px; font-weight: 700;
+  color: var(--muted); font-variant-numeric: tabular-nums; }
+.mult.on { background: var(--accent); color: #fff; }
