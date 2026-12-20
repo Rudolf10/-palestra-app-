@@ -1,6 +1,6 @@
 # Palestra
 
-Registro allenamenti in palestra: web app installabile su iPhone (PWA), funziona anche offline.
+Registro allenamenti in palestra (v2: schede, riscaldamento, PR, progressi): web app installabile su iPhone (PWA), funziona anche offline.
 I dati restano solo sul telefono (IndexedDB); usare Backup/Ripristino per salvarli su iCloud Drive.
 
 ## Installazione su iPhone

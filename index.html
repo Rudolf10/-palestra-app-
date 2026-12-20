@@ -20,11 +20,13 @@
   <header id="topbar"></header>
   <main id="view"></main>
   <nav id="tabbar">
-    <button data-tab="allenamento"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14h20M7 9v10M10 7v14M18 7v14M21 9v10"/></svg><span>Allenamento</span></button>
-    <button data-tab="storico"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22l6-7 5 4 9-11"/><path d="M18 8h6v6"/></svg><span>Storico</span></button>
-    <button data-tab="esercizi"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 7h14M10 14h14M10 21h14"/><circle cx="5" cy="7" r="1.3" fill="currentColor"/><circle cx="5" cy="14" r="1.3" fill="currentColor"/><circle cx="5" cy="21" r="1.3" fill="currentColor"/></svg><span>Esercizi</span></button>
+    <button data-tab="oggi"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h20M7 9v10M10 7v14M18 7v14M21 9v10"/></svg><span>Oggi</span></button>
+    <button data-tab="storico"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="14" r="10"/><path d="M14 8v6l4 3"/></svg><span>Storico</span></button>
+    <button data-tab="progressi"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22l6-7 5 4 9-11"/><path d="M18 8h6v6"/></svg><span>Progressi</span></button>
+    <button data-tab="impostazioni"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h18M5 14h18M5 20h18"/><circle cx="10" cy="8" r="2.2" fill="var(--bg)"/><circle cx="18" cy="14" r="2.2" fill="var(--bg)"/><circle cx="12" cy="20" r="2.2" fill="var(--bg)"/></svg><span>Impostazioni</span></button>
   </nav>
   <div id="toast" hidden></div>
+  <div id="undo" hidden></div>
   <input type="file" id="restoreInput" accept=".json,application/json" hidden>
   <script src="app.js"></script>
 </body>
