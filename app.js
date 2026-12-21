@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.3';
+const APP_VERSION = '2.4';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -272,47 +272,57 @@ SCREENS.migrazione = () => {
 
 // ---------- Oggi ----------
 function inizioSettimana() { const d = midnight(Date.now()); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; }
-function ultimaPerGruppo() {
-  const out = new Map();
-  for (const a of conclusi()) for (const sv of svoltiDi(a.id)) {
-    const g = S.esercizi.get(sv.esercizioId)?.gruppoId;
-    if (g && !out.has(g) && lavoro(confermate(sv.id)).length) out.set(g, a.inizio);
-  }
-  return out;
-}
 SCREENS.oggi = () => {
   topbar('Oggi', { backBtn: false });
-  const gruppi = gruppiOrdinati();
-  if (!gruppi.length && !schedeOrdinate().length) return `<div class="empty">Non hai ancora creato esercizi.
+  if (!gruppiOrdinati().length && !schedeOrdinate().length) return `<div class="empty">Non hai ancora creato esercizi.
     <button class="btn primary" data-act="go" data-s="groups">Crea il catalogo esercizi</button>
     <button class="btn plain" data-act="catalogoPredefinito">Usa il catalogo predefinito</button></div>`;
-  const sett = conclusi().filter(a => new Date(a.inizio) >= inizioSettimana());
+  const lun = inizioSettimana();
+  const sett = conclusi().filter(a => new Date(a.inizio) >= lun);
   const serieSett = sett.reduce((t, a) => t + svoltiDi(a.id).reduce((u, sv) => u + lavoro(confermate(sv.id)).length, 0), 0);
-  const ultG = ultimaPerGruppo();
+  const fatti = new Set(sett.map(a => (new Date(a.inizio).getDay() + 6) % 7));
+  const oggi = (new Date().getDay() + 6) % 7;
+  const giorni = ['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((l, i) =>
+    `<div class="wd ${fatti.has(i) ? 'done' : ''} ${i === oggi ? 'today' : ''}"><span>${l}</span><i></i></div>`).join('');
   const schede = schedeOrdinate().map(s => {
     const last = conclusi().find(a => a.schedaId === s.id);
-    return `<button class="list-item" data-act="startScheda" data-id="${s.id}">
-      <div class="grow"><div class="title">${esc(s.nome)}</div><div class="sub">${plur(s.voci.length, 'esercizio', 'esercizi')} · ${giorniFa(last?.inizio)}</div></div>
-      <span class="start">Inizia</span></button>`;
+    const nomi = s.voci.map(v => S.esercizi.get(v.esercizioId)?.nome).filter(Boolean);
+    return `<button class="scard" data-act="startScheda" data-id="${s.id}">
+      <div class="grow"><div class="title">${esc(s.nome)}</div>
+        <div class="sub">${plur(s.voci.length, 'esercizio', 'esercizi')} · ${giorniFa(last?.inizio)}</div>
+        ${nomi.length ? `<div class="preview">${esc(nomi.join(' · '))}</div>` : ''}</div>
+      <span class="play" aria-label="Inizia"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></span></button>`;
   }).join('');
-  const sel = NAV.sel || (NAV.sel = []);
-  const chips = gruppi.map(g => `<button class="chip ${sel.includes(g.id) ? 'on' : ''}" data-act="toggleSel" data-id="${g.id}">${esc(g.nome)}<span class="chip-n">${giorniFa(ultG.get(g.id))}</span></button>`).join('');
-  const nEs = sel.reduce((t, id) => t + eserciziDi(id).length, 0);
+  const b = bloccoAttivo();
   return `${bannerBackup()}
-    <div class="stat two"><div><span class="sub">Questa settimana</span><b>${sett.length}</b><span class="sub">${sett.length === 1 ? 'allenamento' : 'allenamenti'}</span></div>
-      <div><span class="sub">Serie di lavoro</span><b>${serieSett}</b><span class="sub">da lunedì</span></div></div>
-    <h2>Schede</h2>${grp(schede) || `<div class="group">${rowBtn('Crea la prima scheda', 'go', 'data-s="schede"')}</div>`}
-    ${bloccoAttivo() ? `<div class="footnote">Blocco iniziale attivo: ${bloccoAttivo().voci.map(v => esc(S.esercizi.get(v.esercizioId)?.nome || '')).filter(Boolean).join(' + ')}</div>` : ''}
-    ${gruppi.length ? `<h2>Allenamento libero</h2><div class="chips">${chips}</div>
-    <button class="btn ${sel.length ? 'primary' : 'tinted'}" style="margin-top:14px" data-act="startLibero" ${sel.length ? '' : 'disabled'}>
-      ${sel.length ? `Inizia · ${plur(nEs, 'esercizio', 'esercizi')}` : 'Scegli uno o più gruppi'}</button>` : ''}`;
+    <div class="week"><div class="week-head"><b>${plur(sett.length, 'allenamento', 'allenamenti')}</b><span>${plur(serieSett, 'serie', 'serie')} di lavoro questa settimana</span></div>
+      <div class="week-days">${giorni}</div></div>
+    <h2>Schede</h2>${schede ? `<div class="scards">${schede}</div>` : `<div class="group">${rowBtn('Crea la prima scheda', 'go', 'data-s="schede"')}</div>`}
+    ${b ? `<div class="footnote">Ogni allenamento inizia con: ${b.voci.map(v => esc(S.esercizi.get(v.esercizioId)?.nome || '')).filter(Boolean).join(' + ')}</div>` : ''}`;
 };
 
 // ---------- Allenamento ----------
+// Valori di partenza (doppia progressione):
+// - con obiettivo di scheda: se l'ultima volta tutte le serie di lavoro hanno raggiunto ripMax → +passo kg e ripMin,
+//   altrimenti stesso carico e una ripetizione in più (entro ripMin…ripMax); numero di serie = quello della scheda;
+// - senza obiettivo: si ripete l'ultima volta; mai fatto: serie vuote con ripMin.
 function precompila(esId, a, voce) {
+  const es = S.esercizi.get(esId);
   const uv = a.stato === 'in_corso' ? ultimaVolta(esId, a) : null;
-  return uv ? uv.sets.map(s => ({ kg: s.kg, rip: s.rip, tipo: s.tipo || 'lavoro' }))
-    : Array.from({ length: voce?.serie || 1 }, () => ({ kg: null, rip: null, tipo: 'lavoro' }));
+  if (!uv) return Array.from({ length: voce?.serie || 1 }, () => ({ kg: null, rip: voce?.ripMin ?? null, tipo: 'lavoro' }));
+  const risc = uv.sets.filter(s => s.tipo === 'risc').map(s => ({ kg: s.kg, rip: s.rip, tipo: 'risc' }));
+  let lav = lavoro(uv.sets).map(s => ({ kg: s.kg, rip: s.rip, tipo: 'lavoro' }));
+  if (!voce || !lav.length) return [...risc, ...lav];
+  const serie = voce.serie || lav.length, ripMin = voce.ripMin || 1, ripMax = Math.max(ripMin, voce.ripMax || ripMin);
+  const corpoLibero = es?.tipo === 'corpo' && lav.every(s => !s.kg || s.kg <= 0);
+  const completa = lav.length >= serie && lav.slice(0, serie).every(s => (s.rip || 0) >= ripMax);
+  const passo = es?.passoKg || 2.5;
+  lav = lav.slice(0, serie);
+  while (lav.length < serie) lav.push({ ...lav[lav.length - 1] });
+  lav = lav.map(s => corpoLibero ? { kg: s.kg, rip: completa ? (s.rip || 0) + 1 : Math.min(ripMax, Math.max(ripMin, (s.rip || 0) + 1)), tipo: 'lavoro' }
+    : completa ? { kg: s.kg == null ? null : round(s.kg + passo, 2), rip: ripMin, tipo: 'lavoro' }
+    : { kg: s.kg, rip: Math.min(ripMax, Math.max(ripMin, (s.rip || 0) + 1)), tipo: 'lavoro' });
+  return [...risc, ...lav];
 }
 function opsNuovoSvolto(a, esId, ordine) {
   const sv = { id: uid(), allenamentoId: a.id, esercizioId: esId, ordine, nota: '', ss: null };
@@ -1039,14 +1049,16 @@ SCREENS.focus = ({ sv: svId }) => {
     const lab = x.tipo === 'risc' ? 'R' : String(++nL);
     return `<button class="sdot ${x.confermata ? 'done' : ''} ${x.id === cur.id ? 'cur' : ''} ${x.tipo === 'risc' ? 'risc' : ''}" data-act="fSet" data-id="${x.id}">${lab}</button>`;
   }).join('') + `<button class="sdot add" data-act="fAddSet" aria-label="Aggiungi serie">+</button>`;
-  const tasti = ['1', '2', '3', '4', '5', '6', '7', '8', '9', es.tipo === 'corpo' && f.field === 'kg' ? '±' : (f.field === 'kg' ? ',' : ''), '0', '⌫'];
+  // Tastierino 4 colonne: 1 2 3 ⌫ / 4 5 6 (, o ±) / 7 8 9 [Kg↔Rip] / 0 [Kg↔Rip]
+  const tasti = ['1', '2', '3', '⌫', '4', '5', '6', es.tipo === 'corpo' && f.field === 'kg' ? '±' : (f.field === 'kg' ? ',' : ''), '7', '8', '9', '0'];
   const lab = etichetteSuperserie(svolti).get(sv.id);
   const info = `${lab ? `<span class="ss">${lab}</span> ` : ''}${risc ? '<span class="risc-tag">Riscaldamento</span> · ' : ''}${ref ? `Ultima: <b>${fmtNum(ref.kg, 2)} × ${ref.rip}</b>` : 'Prima volta'}${pr.has(cur.id) ? ' <span class="pr">PR</span>' : ''}`;
   return `<div class="focus">
     <div class="finfo">${info}</div>
     <div class="vboxes ${cur.confermata ? 'confirmed' : ''} ${risc ? 'warmup' : ''}">${box('kg', es.tipo === 'corpo' ? 'kg zavorra' : 'kg')}${box('rip', 'rip')}</div>
     <div class="sdots">${dots}</div>
-    <div class="keypad">${tasti.map(k => k ? `<button data-act="key" data-k="${k}">${k}</button>` : '<span></span>').join('')}</div>
+    <div class="keypad">${tasti.map(k => k ? `<button data-act="key" data-k="${k}"${k === '0' ? ' class="k0"' : ''}>${k}</button>` : '<span></span>').join('')}
+      <button class="ktoggle" data-act="fField" data-f="${f.field === 'kg' ? 'rip' : 'kg'}">${f.field === 'kg' ? 'Rip<span>›</span>' : '<span>‹</span>Kg'}</button></div>
     ${cur.confermata
       ? `<button class="btn fconfirm done" data-act="fAvanti">Serie confermata · Avanti ›</button>`
       : `<div class="frow"><button class="mult ${(NAV.fMult || 1) > 1 ? 'on' : ''}" data-act="fMult" aria-label="Numero di serie uguali">×${NAV.fMult || 1}</button>
