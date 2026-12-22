@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.5';
+const APP_VERSION = '2.6';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -602,7 +602,7 @@ SCREENS.impostazioni = () => {
     <h2>Apple Watch</h2>
     ${grp(`<button class="list-item" data-act="setEta"><div class="grow title">Età</div><span class="value">${S.meta.eta ? `${S.meta.eta} anni` : 'non impostata'}</span>${CHEV}</button>`
       + `<button class="list-item" data-act="setFcMax"><div class="grow title">FC massima</div><span class="value">${S.meta.fcMax ? `${S.meta.fcMax} bpm` : fcMassima() ? `${fcMassima()} bpm (stima)` : 'non impostata'}</span>${CHEV}</button>`
-      + navRowSemplice('Come creare il Comando Rapido', 'guidaSalute'))}
+      + navRowSemplice('Come importare i dati del Watch', 'guidaSalute'))}
     <div class="footnote">Senza FC massima la stimo dall'età con la formula di Tanaka (208 − 0,7 × età).</div>
     <h2>Inserimento</h2>
     <div class="group">${opzione('Vista', 'vista', [['focus', 'Focus'], ['lista', 'Lista']], 'focus')}
@@ -1283,7 +1283,7 @@ function analisiSalute(a) {
     if (fm) { const r = v / fm; zone[r < 0.6 ? 0 : r < 0.7 ? 1 : r < 0.8 ? 2 : r < 0.9 ? 3 : 4] += p; }
   });
   const somma2 = arr => arr.filter(([t]) => t >= w.da && t <= w.a).reduce((x, [, v]) => x + v, 0);
-  const kcalAtt = h.kcal?.length ? somma2(h.kcal) : null, kcalRip = h.rip?.length ? somma2(h.rip) : null;
+  const kcalAtt = h.kcal?.length ? somma2(h.kcal) : (h.workout?.kcal ?? null), kcalRip = h.rip?.length ? somma2(h.rip) : null;
   const vals = fc.map(x => x[1]);
   return { ...w, fc, media: somma / pesi, max: Math.max(...vals), min: Math.min(...vals), kcalAtt, kcalRip,
     kcalTot: kcalAtt != null && kcalRip != null ? kcalAtt + kcalRip : null, zone: fm ? zone : null, fm };
@@ -1329,7 +1329,7 @@ const ZONE = [['Z1', '< 60%'], ['Z2', '60–70%'], ['Z3', '70–80%'], ['Z4', '8
 function sezioneWatch(a) {
   const an = analisiSalute(a);
   const carica = rowBtn(a.salute ? 'Ricarica dati Apple Watch' : 'Carica dati Apple Watch', 'saluteMenu', `data-id="${a.id}"`);
-  if (!an) return `<h2>Apple Watch</h2>${grp(carica + navRowSemplice('Come creare il Comando Rapido', 'guidaSalute'))}`;
+  if (!an) return `<h2>Apple Watch</h2>${grp(carica + navRowSemplice('Come importare i dati del Watch', 'guidaSalute'))}`;
   const azioni = grp(rowBtn('Correggi orari', 'saluteOrari', `data-id="${a.id}"`) + carica + rowBtn('Rimuovi dati Apple Watch', 'saluteRimuovi', `data-id="${a.id}"`, 'danger'));
   if (an.vuoto) return `<h2>Apple Watch</h2><div class="footnote" style="margin:0 16px 10px">Nessun dato di frequenza cardiaca tra ${hhmm(an.da)} e ${hhmm(an.a)}. Controlla gli orari o carica il file del giorno giusto.</div>${azioni}`;
   const cella = (t, v, u = '') => `<div><span class="sub">${t}</span><b>${v}${u ? ` <small>${u}</small>` : ''}</b></div>`;
@@ -1343,7 +1343,7 @@ function sezioneWatch(a) {
     <div class="stat">${cella('FC min', an.min, 'bpm')}${cella('Kcal attive', an.kcalAtt != null ? fmtNum(an.kcalAtt, 0) : '—')}${cella('Kcal totali', an.kcalTot != null ? fmtNum(an.kcalTot, 0) : '—')}</div>
     <div class="group chart-wrap">${graficoFC(an, a)}</div>
     ${zone}
-    <div class="footnote">${plur(an.fc.length, 'campione', 'campioni')} di frequenza cardiaca tra ${hhmm(an.da)} e ${hhmm(an.a)}.</div>
+    <div class="footnote">${a.salute.workout ? `Allenamento Watch: ${esc(a.salute.workout.tipo)}, ${fmtTime(a.salute.workout.da)}–${fmtTime(a.salute.workout.a)}. ` : ''}${plur(an.fc.length, 'campione', 'campioni')} di frequenza cardiaca tra ${hhmm(an.da)} e ${hhmm(an.a)}.</div>
     ${azioni}`;
 }
 const navRowSemplice = (titolo, s) => `<button class="list-item" data-act="go" data-s="${s}"><div class="grow title">${titolo}</div>${CHEV}</button>`;
@@ -1411,35 +1411,177 @@ Object.assign(ACTIONS, {
 });
 $('#saluteInput').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
-  if (f) await importaSalute(await f.text(), NAV.saluteId);
+  if (f) await importaFileSalute(f, NAV.saluteId);
 });
 
+// ---------- Apple Watch: esportazione completa di Salute (export.zip / esportazione.xml) ----------
+// Il file può superare 1 GB: lo zip viene letto dal fondo (directory centrale), poi il solo XML principale
+// viene decompresso e analizzato a blocchi, riga per riga, tenendo solo i campioni vicini agli allenamenti.
+async function trovaXmlNelloZip(file) {
+  const n = Math.min(file.size, 65557);
+  const eo = new DataView(await file.slice(file.size - n).arrayBuffer());
+  let p = -1;
+  for (let i = n - 22; i >= 0; i--) if (eo.getUint32(i, true) === 0x06054b50) { p = i; break; }
+  if (p < 0) return null;
+  let cdSize = eo.getUint32(p + 12, true), cdOff = eo.getUint32(p + 16, true);
+  if ((cdOff === 0xFFFFFFFF || cdSize === 0xFFFFFFFF) && p >= 20 && eo.getUint32(p - 20, true) === 0x07064b50) { // ZIP64
+    const z = Number(eo.getBigUint64(p - 12, true)), d = new DataView(await file.slice(z, z + 56).arrayBuffer());
+    cdSize = Number(d.getBigUint64(40, true)); cdOff = Number(d.getBigUint64(48, true));
+  }
+  const cd = new DataView(await file.slice(cdOff, cdOff + cdSize).arrayBuffer()), dec = new TextDecoder();
+  let i = 0, best = null;
+  while (i + 46 <= cd.byteLength && cd.getUint32(i, true) === 0x02014b50) {
+    const metodo = cd.getUint16(i + 10, true), nl = cd.getUint16(i + 28, true), xl = cd.getUint16(i + 30, true), cl = cd.getUint16(i + 32, true);
+    let comp = cd.getUint32(i + 20, true), unc = cd.getUint32(i + 24, true), off = cd.getUint32(i + 42, true);
+    const nome = dec.decode(new Uint8Array(cd.buffer, i + 46, nl));
+    for (let x = i + 46 + nl; x + 4 <= i + 46 + nl + xl;) {
+      const id = cd.getUint16(x, true), sz = cd.getUint16(x + 2, true);
+      if (id === 1) {
+        let q = x + 4;
+        if (unc === 0xFFFFFFFF) { unc = Number(cd.getBigUint64(q, true)); q += 8; }
+        if (comp === 0xFFFFFFFF) { comp = Number(cd.getBigUint64(q, true)); q += 8; }
+        if (off === 0xFFFFFFFF) off = Number(cd.getBigUint64(q, true));
+      }
+      x += 4 + sz;
+    }
+    const base = nome.split('/').pop();
+    if (/\.xml$/i.test(base) && !/cda/i.test(base) && !base.startsWith('._') && (!best || unc > best.unc)) best = { nome, metodo, comp, unc, off };
+    i += 46 + nl + xl + cl;
+  }
+  return best;
+}
+async function apriXml(file) {
+  const h = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (!(h[0] === 0x50 && h[1] === 0x4b && h[2] === 3 && h[3] === 4)) return { stream: file.stream(), totale: file.size };
+  const e = await trovaXmlNelloZip(file);
+  if (!e) throw new Error('Nello zip non trovo il file esportazione.xml');
+  const lh = new DataView(await file.slice(e.off, e.off + 30).arrayBuffer());
+  if (lh.getUint32(0, true) !== 0x04034b50) throw new Error('Zip non leggibile');
+  const start = e.off + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+  const stream = file.slice(start, start + e.comp).stream();
+  if (e.metodo === 0) return { stream, totale: e.comp };
+  if (e.metodo !== 8) throw new Error('Compressione dello zip non supportata');
+  if (typeof DecompressionStream === 'undefined') throw new Error('Questo iOS non sa decomprimere: apri lo zip in File e carica esportazione.xml');
+  return { stream, totale: e.comp, deflate: true };
+}
+// "2026-12-22 09:12:05 +0100" → secondi Unix
+function dataExport(s) {
+  if (!s || s.length < 19) return null;
+  const t = Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), +s.slice(11, 13), +s.slice(14, 16), +s.slice(17, 19)) / 1000;
+  const z = s.slice(20).trim(), oz = /^[+-]\d{4}$/.test(z) ? (z[0] === '-' ? -1 : 1) * (+z.slice(1, 3) * 60 + +z.slice(3, 5)) : -new Date(t * 1000).getTimezoneOffset();
+  return t - oz * 60;
+}
+const attrXml = (l, k) => { const i = l.indexOf(` ${k}="`); if (i < 0) return null; const s = i + k.length + 3; return l.slice(s, l.indexOf('"', s)); };
+const TIPI_WATCH = { TraditionalStrengthTraining: 'Forza tradizionale', FunctionalStrengthTraining: 'Forza funzionale', HighIntensityIntervalTraining: 'HIIT',
+  CoreTraining: 'Core', CrossTraining: 'Cross training', Other: 'Altro', Walking: 'Camminata', Running: 'Corsa', Cycling: 'Ciclismo', Elliptical: 'Ellittica', Rowing: 'Vogatore' };
+async function leggiEsportazione(file, targets, avanz) {
+  const { stream, totale, deflate } = await apriXml(file);
+  let letti = 0;
+  const conta = new TransformStream({ transform(c, ctl) { letti += c.byteLength; ctl.enqueue(c); } });
+  let s = stream.pipeThrough(conta);
+  if (deflate) s = s.pipeThrough(new DecompressionStream('deflate-raw'));
+  const reader = s.pipeThrough(new TextDecoderStream()).getReader();
+  const M = 2 * 3600, out = new Map(targets.map(w => [w.id, { fc: [], kcal: [], rip: [], workouts: [] }]));
+  const giorni = new Set();
+  for (const w of targets) for (let t = w.da - M - DAY / 1000; t <= w.a + M + DAY / 1000; t += 3600) giorni.add(dayKey(t * 1000));
+  const vicini = t => targets.filter(w => t >= w.da - M && t <= w.a + M);
+  let resto = '', cur = null, righe = 0, ultimo = 0, nRecord = 0;
+  const riga = l => {
+    const r = l.indexOf('<Record ');
+    if (r >= 0) {
+      nRecord++;
+      const k = l.indexOf('HKQuantityTypeIdentifier', r); if (k < 0) return;
+      const q = k + 24, tipo = l.startsWith('HeartRate"', q) ? 'fc' : l.startsWith('ActiveEnergyBurned"', q) ? 'kcal' : l.startsWith('BasalEnergyBurned"', q) ? 'rip' : null;
+      if (!tipo) return;
+      const sd = attrXml(l, 'startDate'); if (!sd || !giorni.has(sd.slice(0, 10))) return;
+      const t = dataExport(sd), ws = vicini(t); if (!ws.length) return;
+      let v = parseFloat(attrXml(l, 'value')); if (!isFinite(v)) return;
+      if (tipo !== 'fc' && attrXml(l, 'unit') === 'kJ') v /= 4.184;
+      ws.forEach(w => out.get(w.id)[tipo].push([t, tipo === 'fc' ? Math.round(v) : v]));
+      return;
+    }
+    if (l.indexOf('<Workout ') >= 0) {
+      cur = null;
+      const sd = attrXml(l, 'startDate'), ed = attrXml(l, 'endDate'); if (!sd || !ed) return;
+      const da = dataExport(sd), a = dataExport(ed), ws = targets.filter(w => da < w.a + 1800 && a > w.da - 1800);
+      if (!ws.length) return;
+      const tipo = (attrXml(l, 'workoutActivityType') || '').replace('HKWorkoutActivityType', '');
+      const kc = attrXml(l, 'totalEnergyBurned');
+      cur = { tipo: TIPI_WATCH[tipo] || tipo, da, a, kcal: kc != null ? parseFloat(kc) : null };
+      ws.forEach(w => out.get(w.id).workouts.push(cur));
+      if (l.includes('/>')) cur = null;
+      return;
+    }
+    if (cur && l.indexOf('<WorkoutStatistics') >= 0 && l.includes('ActiveEnergyBurned"')) { const v = parseFloat(attrXml(l, 'sum')); if (isFinite(v)) cur.kcal = attrXml(l, 'unit') === 'kJ' ? v / 4.184 : v; }
+    else if (cur && l.indexOf('</Workout>') >= 0) cur = null;
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const parti = (resto + value).split('\n'); resto = parti.pop();
+    for (const l of parti) riga(l);
+    righe += parti.length;
+    const ora = Date.now(); if (avanz && ora - ultimo > 250) { ultimo = ora; avanz(Math.min(99, Math.round(letti / totale * 100))); }
+  }
+  if (resto) riga(resto);
+  if (!nRecord) throw new Error('Il file non sembra un\'esportazione di Salute');
+  for (const d of out.values()) for (const k of ['fc', 'kcal', 'rip']) d[k].sort((x, y) => x[0] - y[0]);
+  return out;
+}
+function progresso(testo) {
+  let el = $('#progress');
+  if (testo == null) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'progress'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="pbox"><div class="spin"></div><div>${testo}</div></div>`;
+}
+async function importaEsportazione(file, aId) {
+  const lista = aId ? [S.allenamenti.get(aId)].filter(Boolean) : conclusi().filter(a => !a.salute);
+  if (!lista.length) return toast('Nessun allenamento da abbinare');
+  const targets = lista.map(a => ({ id: a.id, ...finestra({ ...a, salute: null }) }));
+  let lock = null;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch (e) { /* ignora */ }
+  const t0 = Date.now();
+  progresso('Lettura dell\'esportazione di Salute…');
+  let dati;
+  try { dati = await leggiEsportazione(file, targets, p => progresso(`Lettura dell'esportazione di Salute… ${p}%<br><small>Tieni l'app aperta</small>`)); }
+  catch (e) { progresso(null); lock?.release?.(); return toast(e.message || 'File non leggibile'); }
+  progresso(null); lock?.release?.();
+  const ops = [], abbinati = [];
+  for (const a of lista) {
+    const d = dati.get(a.id), w = targets.find(x => x.id === a.id);
+    // Allenamento del Watch che si sovrappone di più: i suoi orari diventano la finestra di analisi
+    const sov = x => Math.min(x.a, w.a) - Math.max(x.da, w.da);
+    const wk = d.workouts.sort((x, y) => sov(y) - sov(x))[0] || null;
+    const fin = wk ? { da: wk.da, a: wk.a } : w;
+    const nFc = d.fc.filter(([t]) => t >= fin.da && t <= fin.a).length;
+    if (!nFc || (!wk && !aId && nFc < 30)) continue; // senza allenamento del Watch servono campioni fitti, non le sole letture di fondo
+    const iso = s => new Date(s * 1000).toISOString();
+    ops.push(['put', 'allenamenti', { ...a, salute: { importato: adesso(), fonte: 'esportazione', da: wk ? iso(wk.da) : null, a: wk ? iso(wk.a) : null,
+      workout: wk ? { tipo: wk.tipo, da: iso(wk.da), a: iso(wk.a), kcal: wk.kcal } : null, fc: d.fc, kcal: d.kcal, rip: d.rip } }]);
+    abbinati.push(a);
+  }
+  const sec = Math.round((Date.now() - t0) / 1000);
+  if (!ops.length) return toast(`Nessun dato del Watch negli orari degli allenamenti (letto in ${sec} s)`);
+  await write(ops);
+  toast(abbinati.length === 1 ? `Dati Apple Watch abbinati a ${nomeAllenamento(abbinati[0])} (${sec} s)` : `Dati abbinati a ${abbinati.length} allenamenti (${sec} s)`);
+  if (abbinati.length === 1 && !aId) go('workoutDetail', { id: abbinati[0].id }); else render();
+}
+async function importaFileSalute(f, aId) {
+  const h = new TextDecoder().decode(await f.slice(0, 400).arrayBuffer());
+  if (h.startsWith('PK') || (h.includes('<?xml') && /HealthData|<!DOCTYPE/i.test(h)) || /\.(zip|xml)$/i.test(f.name)) return importaEsportazione(f, aId);
+  return importaSalute(await f.text(), aId);
+}
+
 SCREENS.guidaSalute = () => {
-  topbar('Comando Rapido');
+  topbar('Dati Apple Watch');
   const passo = (n, html) => `<div class="step"><span class="stepn">${n}</span><div>${html}</div></div>`;
-  return `<div class="group guide">
-    ${passo(1, 'Apri <b>Comandi Rapidi</b>, tocca <b>+</b> e chiama il comando <b>Palestra Salute</b>.')}
-    ${passo(2, 'Aggiungi l\'azione <b>Trova campioni di salute</b>. Tipo: <b>Frequenza cardiaca</b>. Aggiungi il filtro <b>Data di inizio · è oggi</b>. Ordina per <b>Data di inizio</b>, dal meno recente. Limite disattivato.')}
-    ${passo(3, 'Aggiungi di nuovo <b>Trova campioni di salute</b>, con tipo <b>Energia attiva</b> e lo stesso filtro <b>è oggi</b>.')}
-    ${passo(4, 'Facoltativo, per le kcal totali: una terza <b>Trova campioni di salute</b> con tipo <b>Energia a riposo</b>.')}
-    ${passo(5, `Aggiungi l'azione <b>Testo</b> e scrivi le righe qui sotto. Al posto di ogni [ ] inserisci la variabile con <b>Seleziona variabile</b> e tocca l'uscita del passo indicato; poi tocca la variabile e scegli la proprietà.
-      <pre>#FC_ORE
-[passo 2 → Data di inizio]
-#FC_VALORI
-[passo 2 → Valore]
-#KCAL_ORE
-[passo 3 → Data di inizio]
-#KCAL_VALORI
-[passo 3 → Valore]
-#RIPOSO_ORE
-[passo 4 → Data di inizio]
-#RIPOSO_VALORI
-[passo 4 → Valore]</pre>
-      Per le <b>Data di inizio</b> imposta <b>Formato data: ISO 8601</b> con <b>Includi ora</b> attivo. Senza il passo 4 ometti le ultime quattro righe.`)}
-    ${passo(6, 'Aggiungi <b>Imposta nome</b> con nome <b>Salute.txt</b>, poi <b>Salva file</b> con <b>Chiedi dove salvare</b> attivo.')}
-    ${passo(7, 'Dopo l\'allenamento esegui il comando e salva il file. Poi in Palestra apri l\'allenamento in Storico e tocca <b>Carica dati Apple Watch</b>.')}
+  return `<h2>Esportazione di Salute</h2><div class="group guide">
+    ${passo(1, 'Apri <b>Salute</b>, tocca la tua foto in alto a destra e poi <b>Esporta tutti i dati sanitari</b>. Aspetta che finisca: può volerci qualche minuto.')}
+    ${passo(2, 'Scegli <b>Salva in File</b>. Il file si chiama <b>esportazione.zip</b> (o export.zip). Non serve aprirlo.')}
+    ${passo(3, 'In Palestra vai in <b>Storico</b> e tocca <b>Carica dati Apple Watch</b> → <b>Scegli il file</b>. L\'app abbina da sola i dati agli allenamenti che non li hanno ancora. Per un solo allenamento, aprilo e carica il file da lì.')}
+    ${passo(4, 'Tieni l\'app aperta finché la lettura non è finita: il file contiene tutto lo storico e può pesare centinaia di MB.')}
   </div>
-  <div class="footnote">In alternativa al passo 6 puoi usare <b>Copia negli appunti</b> e poi, nell'app, <b>Incolla dagli appunti</b>. Il comando legge i dati di tutta la giornata: l'app tiene solo quelli tra inizio e fine dell'allenamento.</div>`;
+  <div class="footnote">Se l'app non riesce a leggere lo zip, aprilo in File (si estrae da solo) e carica <b>esportazione.xml</b>. Sono accettati anche i file prodotti da un Comando Rapido con le sezioni #FC_ORE, #FC_VALORI, #KCAL_ORE, #KCAL_VALORI.</div>`;
 };
 
 // ---------- Avvio ----------

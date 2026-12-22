@@ -317,3 +317,8 @@ body.big .stepper > button { width: 42px; height: 42px; }
 .step:last-child { box-shadow: none; }
 .stepn { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; }
 .step pre { background: var(--fill); border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-size: 13px; white-space: pre-wrap; }
+#progress { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.35); display: grid; place-items: center; }
+#progress .pbox { background: var(--card); border-radius: 16px; padding: 22px 24px; min-width: 230px; text-align: center; font-size: 15px; line-height: 1.45; }
+#progress small { color: var(--muted); }
+#progress .spin { width: 28px; height: 28px; margin: 0 auto 12px; border-radius: 50%; border: 3px solid var(--fill2); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

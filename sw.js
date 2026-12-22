@@ -1,6 +1,6 @@
 // Service worker: rende l'app disponibile offline e la aggiorna in modo affidabile.
 // Strategia: prima la rete (senza cache HTTP), con ripiego sulla copia salvata se la rete manca o è lenta.
-const VERSION = 'palestra-v10';
+const VERSION = 'palestra-v11';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const TIMEOUT_MS = 3000; // con poco segnale in palestra non si aspetta oltre
