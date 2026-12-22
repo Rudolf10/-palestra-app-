@@ -296,3 +296,24 @@ body.big .stepper > button { width: 42px; height: 42px; }
 .play { flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #fff;
   display: grid; place-items: center; }
 .play svg { margin-left: 2px; }
+
+/* ---------- 2.5: Apple Watch ---------- */
+.chart.fc .hr { fill: none; stroke: #ff2d55; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.chart.fc .hrmax { fill: #ff2d55; }
+.chart.fc .band { fill: var(--fill); }
+.chart.fc .band.b2 { fill: var(--accent-soft); }
+.chart.fc .bl { font-size: 9px; }
+.zone { padding: 10px 16px; display: flex; flex-direction: column; gap: 9px; }
+.zrow { display: grid; grid-template-columns: 92px 1fr 44px; align-items: center; gap: 10px; font-size: 14px; }
+.zrow small { color: var(--muted); font-size: 11px; }
+.zbar { height: 10px; border-radius: 5px; background: var(--fill); overflow: hidden; }
+.zbar i { display: block; height: 100%; border-radius: 5px; }
+.zbar .z1 { background: #8e8e93; } .zbar .z2 { background: #5ac8fa; } .zbar .z3 { background: #34c759; }
+.zbar .z4 { background: #ff9500; } .zbar .z5 { background: #ff2d55; }
+.zt { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.hrs { color: #ff2d55; font-size: 13px; }
+.guide { padding: 6px 16px; }
+.step { display: flex; gap: 12px; padding: 12px 0; font-size: 15px; line-height: 1.4; box-shadow: inset 0 -.5px 0 var(--sep); }
+.step:last-child { box-shadow: none; }
+.stepn { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+.step pre { background: var(--fill); border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-size: 13px; white-space: pre-wrap; }

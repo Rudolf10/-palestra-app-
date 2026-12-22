@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.4';
+const APP_VERSION = '2.5';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -15,6 +15,7 @@ const fmtTime = iso => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digi
 const plur = (n, uno, molti) => `${n} ${n === 1 ? uno : molti}`;
 const byOrder = (a, b) => a.ordine - b.ordine || a.nome.localeCompare(b.nome);
 const DAY = 864e5;
+const adesso = () => new Date().toISOString();
 const midnight = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 const dayKey = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 const giorniFa = iso => {
@@ -462,7 +463,7 @@ SCREENS.history = () => {
     return navRow(`${esc(nomeAllenamento(a))}${pr ? ' <span class="pr">PR</span>' : ''}`,
       `${fmtDateLong(a.inizio)} · ${plur(sv.length, 'esercizio', 'esercizi')} · ${nSerie} serie`, 'workoutDetail', a.id);
   }).join('');
-  return grp(items) || '<div class="empty">Nessun allenamento concluso.</div>';
+  return items ? `${grp(items)}${grp(rowBtn('Carica dati Apple Watch', 'saluteMenu'))}<div class="footnote">L'app abbina i dati all'allenamento giusto in base all'orario.</div>` : '<div class="empty">Nessun allenamento concluso.</div>';
 };
 
 SCREENS.workoutDetail = ({ id }) => {
@@ -470,18 +471,22 @@ SCREENS.workoutDetail = ({ id }) => {
   topbar(nomeAllenamento(a));
   const durata = a.fine ? Math.round((new Date(a.fine) - new Date(a.inizio)) / 60000) : null;
   const svolti = svoltiDi(a.id), lab = etichetteSuperserie(svolti);
+  const an = analisiSalute(a), ws = an && !an.vuoto ? datiSerieWatch(a, an) : new Map();
   const blocchi = svolti.map(sv => {
     const es = S.esercizi.get(sv.esercizioId), sets = confermate(sv.id), st = statsSerie(sets, es, a), pr = recordDi(sv);
-    const righe = sets.map(s => `<span class="${s.tipo === 'risc' ? 'risc' : ''}">${s.tipo === 'risc' ? 'R ' : ''}${fmtNum(s.kg, 2)}×${s.rip}${pr.has(s.id) ? ' <span class="pr">PR</span>' : ''}</span>`).join(' · ');
+    const righe = sets.map(s => `<span class="${s.tipo === 'risc' ? 'risc' : ''}">${s.tipo === 'risc' ? 'R ' : ''}${fmtNum(s.kg, 2)}×${s.rip}${ws.get(s.id)?.picco ? ` <span class="hrs">♥${ws.get(s.id).picco}</span>` : ''}${pr.has(s.id) ? ' <span class="pr">PR</span>' : ''}</span>`).join(' · ');
+    const recs = sets.map(s => ws.get(s.id)?.rec).filter((r, i) => r != null && i > 0 && r < 900);
+    const recMedio = recs.length ? recs.reduce((x, y) => x + y, 0) / recs.length : null;
     return `<button class="list-item" data-act="go" data-s="exerciseHistory" data-id="${sv.esercizioId}">
       ${lab.get(sv.id) ? `<span class="ss">${lab.get(sv.id)}</span>` : ''}
       <div class="grow"><div class="title">${esc(es?.nome || 'Esercizio eliminato')}</div>
       <div class="detail-sets">${righe}</div>
-      <div class="sub">Max ${fmtNum(st.max, 2)} kg · Vol. ${fmtNum(st.volume, 0)} kg · 1RM ${fmtNum(st.e1rm)} kg</div>
+      <div class="sub">Max ${fmtNum(st.max, 2)} kg · Vol. ${fmtNum(st.volume, 0)} kg · 1RM ${fmtNum(st.e1rm)} kg${recMedio != null ? ` · Recupero ${mmss(recMedio)}` : ''}</div>
       ${sv.nota ? `<div class="sub note">${esc(sv.nota)}</div>` : ''}</div>${CHEV}</button>`;
   }).join('');
   return `<div class="caption">${fmtDateLong(a.inizio)} · ${fmtTime(a.inizio)}${durata != null ? ` · ${durata} min` : ''}${a.pesoCorporeo != null ? ` · PC ${fmtNum(a.pesoCorporeo)} kg` : ''}</div>
     ${a.nota ? `<div class="group"><div class="note-block">${esc(a.nota)}</div></div>` : ''}${grp(blocchi)}
+    ${sezioneWatch(a)}<div style="height:18px"></div>
     ${grp(rowBtn('Modifica', 'editWorkout', `data-id="${a.id}"`) + rowBtn('Elimina allenamento', 'deleteWorkout', `data-id="${a.id}"`, 'danger'))}`;
 };
 
@@ -594,6 +599,11 @@ SCREENS.impostazioni = () => {
     ${grp(navRow('Schede', '', 'schede', '', schedeOrdinate().length) + navRow('Catalogo esercizi', '', 'groups', '', S.esercizi.size)
       + `<button class="list-item" data-act="setPeso"><div class="grow title">Peso corporeo</div><span class="value">${pc != null ? `${fmtNum(pc)} kg` : 'non impostato'}</span>${CHEV}</button>`)}
     ${grp(rowBtn('Aggiungi esercizi dal catalogo predefinito', 'catalogoPredefinito'))}
+    <h2>Apple Watch</h2>
+    ${grp(`<button class="list-item" data-act="setEta"><div class="grow title">Età</div><span class="value">${S.meta.eta ? `${S.meta.eta} anni` : 'non impostata'}</span>${CHEV}</button>`
+      + `<button class="list-item" data-act="setFcMax"><div class="grow title">FC massima</div><span class="value">${S.meta.fcMax ? `${S.meta.fcMax} bpm` : fcMassima() ? `${fcMassima()} bpm (stima)` : 'non impostata'}</span>${CHEV}</button>`
+      + navRowSemplice('Come creare il Comando Rapido', 'guidaSalute'))}
+    <div class="footnote">Senza FC massima la stimo dall'età con la formula di Tanaka (208 − 0,7 × età).</div>
     <h2>Inserimento</h2>
     <div class="group">${opzione('Vista', 'vista', [['focus', 'Focus'], ['lista', 'Lista']], 'focus')}
       ${opzione('Mano', 'mano', [['destra', 'Destra'], ['sinistra', 'Sinistra']], 'destra')}
@@ -828,12 +838,12 @@ const ACTIONS = {
   async confirm(d) {
     const s = S.serie.get(d.id), es = S.esercizi.get(S.svolti.get(s.svoltoId).esercizioId);
     if (!s.confermata) { const ok = valida(s, es); if (ok !== true) return toast(ok); }
-    await put('serie', { ...s, confermata: !s.confermata }); render();
+    await put('serie', { ...s, confermata: !s.confermata, ts: s.confermata ? null : adesso() }); render();
   },
   async confirmAll(d) {
     const es = S.esercizi.get(S.svolti.get(d.id).esercizioId);
     const daConf = serieDi(d.id).filter(x => !x.confermata && valida(x, es) === true);
-    await write(daConf.map(x => ['put', 'serie', { ...x, confermata: true }]));
+    const ts = adesso(); await write(daConf.map(x => ['put', 'serie', { ...x, confermata: true, ts }]));
     toast(plur(daConf.length, 'serie confermata', 'serie confermate')); render();
   },
   async toggleRisc(d) { const s = S.serie.get(d.id); await put('serie', { ...s, tipo: s.tipo === 'risc' ? 'lavoro' : 'risc' }); render(); },
@@ -954,9 +964,9 @@ function buildCSV() {
   const q = v => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const n = (v, d = 2) => v == null ? '' : String(round(v, d)).replace('.', ',');
   const righe = [['Data', 'Ora', 'Scheda', 'Gruppi allenamento', 'Gruppo esercizio', 'Esercizio', 'Tipo esercizio', 'Serie', 'Tipo serie',
-    'Kg inseriti', 'Kg effettivi', 'Ripetizioni', 'Volume serie (kg)', '1RM stimato (kg)', 'PR', 'Peso corporeo', 'Nota esercizio', 'Nota allenamento', 'ID allenamento']];
+    'Kg inseriti', 'Kg effettivi', 'Ripetizioni', 'Volume serie (kg)', '1RM stimato (kg)', 'PR', 'Peso corporeo', 'Nota esercizio', 'Nota allenamento', 'ID allenamento', 'FC media allenamento', 'FC max allenamento', 'Kcal attive allenamento', 'FC picco serie', 'Recupero serie (s)']];
   for (const a of [...conclusi()].reverse()) {
-    const d = new Date(a.inizio);
+    const d = new Date(a.inizio), an = analisiSalute(a), ps = an && !an.vuoto ? datiSerieWatch(a, an) : new Map();
     const data = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
     for (const sv of svoltiDi(a.id)) {
       const es = S.esercizi.get(sv.esercizioId), pr = recordDi(sv);
@@ -964,7 +974,9 @@ function buildCSV() {
         const risc = s.tipo === 'risc', k = kgEff(s.kg, es, a);
         righe.push([data, fmtTime(a.inizio), S.schede.get(a.schedaId)?.nome || '', nomeGruppi(a.gruppiIds || []), S.gruppi.get(es?.gruppoId)?.nome || '',
           es?.nome || '', TIPI[es?.tipo] || '', s.n, risc ? 'Riscaldamento' : 'Lavoro', n(s.kg), n(k), s.rip,
-          risc ? '' : n(Math.max(0, k) * s.rip), risc ? '' : n(e1rm(k, s.rip), 1), pr.has(s.id) ? 'PR' : '', n(a.pesoCorporeo, 1), sv.nota, a.nota, a.id]);
+          risc ? '' : n(Math.max(0, k) * s.rip), risc ? '' : n(e1rm(k, s.rip), 1), pr.has(s.id) ? 'PR' : '', n(a.pesoCorporeo, 1), sv.nota, a.nota, a.id,
+          an && !an.vuoto ? n(an.media, 0) : '', an && !an.vuoto ? an.max : '', an && !an.vuoto ? n(an.kcalAtt, 0) : '',
+          ps.get(s.id)?.picco ?? '', ps.get(s.id)?.rec ?? '']);
       }
     }
   }
@@ -972,7 +984,7 @@ function buildCSV() {
 }
 function buildBackup() {
   const dati = {}; STORES.forEach(s => (dati[s] = [...S[s].values()]));
-  return JSON.stringify({ app: 'palestra', versione: 2, esportato: new Date().toISOString(), meta: { pesoCorporeo: S.meta.pesoCorporeo ?? null }, dati });
+  return JSON.stringify({ app: 'palestra', versione: 2, esportato: new Date().toISOString(), meta: { pesoCorporeo: S.meta.pesoCorporeo ?? null, eta: S.meta.eta ?? null, fcMax: S.meta.fcMax ?? null }, dati });
 }
 async function salvaFile(nome, contenuto, mime) {
   const file = new File([contenuto], nome, { type: mime });
@@ -998,7 +1010,7 @@ async function ripristina(testo) {
   if (!confirm(`Ripristinare il backup del ${fmtDateLong(b.esportato)} (${b.dati.allenamenti.length} allenamenti)? I dati attuali verranno sostituiti.`)) return;
   const ops = STORES.map(s => ['clear', s, null]);
   STORES.forEach(s => (b.dati[s] || []).forEach(o => ops.push(['put', s, o])));
-  if (b.meta?.pesoCorporeo != null) ops.push(['put', 'meta', { key: 'pesoCorporeo', value: b.meta.pesoCorporeo }]);
+  for (const k of ['pesoCorporeo', 'eta', 'fcMax']) if (b.meta?.[k] != null) ops.push(['put', 'meta', { key: k, value: b.meta[k] }]);
   await write(ops);
   if (serveMigrazione()) await migra(); // backup della versione 1
   NAV.migrazione = false; toast('Backup ripristinato'); NAV.sel = []; setTab('impostazioni');
@@ -1138,12 +1150,12 @@ Object.assign(ACTIONS, {
     // non confermate e, se non bastano, ne aggiunge di nuove.
     const n = NAV.fMult || 1; NAV.fMult = 1;
     const tutte = serieDi(s.svoltoId), dopo = tutte.slice(tutte.indexOf(s) + 1).filter(x => !x.confermata).slice(0, n - 1);
-    const ops = [['put', 'serie', { ...s, confermata: true }]];
-    dopo.forEach(x => ops.push(['put', 'serie', { ...x, kg: s.kg, rip: s.rip, tipo: s.tipo, confermata: true }]));
+    const ts = adesso(), ops = [['put', 'serie', { ...s, confermata: true, ts }]];
+    dopo.forEach(x => ops.push(['put', 'serie', { ...x, kg: s.kg, rip: s.rip, tipo: s.tipo, confermata: true, ts }]));
     let ultimo = dopo.length ? dopo[dopo.length - 1].id : s.id;
     for (let k = dopo.length; k < n - 1; k++) {
       const id = uid(); ultimo = id;
-      ops.push(['put', 'serie', { id, svoltoId: s.svoltoId, n: tutte.length + 1 + k - dopo.length, kg: s.kg, rip: s.rip, tipo: s.tipo, confermata: true }]);
+      ops.push(['put', 'serie', { id, svoltoId: s.svoltoId, n: tutte.length + 1 + k - dopo.length, kg: s.kg, rip: s.rip, tipo: s.tipo, confermata: true, ts }]);
     }
     await write(ops);
     if (n > 1) toast(`${n} serie confermate`);
@@ -1171,7 +1183,7 @@ Object.assign(ACTIONS, {
     const sets = serieDi(svId); NAV.f = { sv: svId, setId: sets[sets.length - 1].id, field: 'kg', buf: null, fresh: true }; render();
   },
   async fDelSet(d) { NAV.f = null; await ACTIONS.delSet(d); },
-  async unconfirm(d) { await put('serie', { ...S.serie.get(d.id), confermata: false }); render(); },
+  async unconfirm(d) { await put('serie', { ...S.serie.get(d.id), confermata: false, ts: null }); render(); },
   async fNota(d) {
     const sv = S.svolti.get(d.sv), v = prompt('Nota esercizio', sv.nota || '');
     if (v != null) { await put('svolti', { ...sv, nota: v.trim() }); toast('Nota salvata'); }
@@ -1213,6 +1225,223 @@ $('#restoreInput').addEventListener('change', async e => {
   if (f) await ripristina(await f.text());
 });
 
+// ---------- Apple Watch: dati di Salute dal Comando Rapido ----------
+// Il Comando Rapido produce un testo a sezioni (#FC_ORE, #FC_VALORI, #KCAL_ORE, #KCAL_VALORI, facoltative #RIPOSO_…),
+// una riga per campione. Sono accettate anche righe "data;valore". Le date possono essere ISO 8601 o nel formato italiano.
+const MESI = { gen: 0, feb: 1, mar: 2, apr: 3, mag: 4, giu: 5, lug: 6, ago: 7, set: 8, ott: 9, nov: 10, dic: 11,
+  jan: 0, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, dec: 11 };
+function parseData(txt) {
+  const s = String(txt).trim(); if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) { const t = Date.parse(s.replace(' ', 'T')); return isNaN(t) ? null : Math.round(t / 1000); }
+  const m = s.match(/(\d{1,2})[\s/.-]+([A-Za-zàé]+|\d{1,2})\.?[\s/.-]+(\d{2,4})\D+?(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?/);
+  if (!m) return null;
+  const mese = /^\d+$/.test(m[2]) ? +m[2] - 1 : MESI[m[2].slice(0, 3).toLowerCase()];
+  if (mese == null || mese < 0 || mese > 11) return null;
+  const y = +m[3] < 100 ? 2000 + +m[3] : +m[3];
+  return Math.round(new Date(y, mese, +m[1], +m[4], +m[5], +(m[6] || 0)).getTime() / 1000);
+}
+function parseValore(txt) {
+  const m = String(txt).match(/-?\d+(?:[.,]\d+)?/); return m ? parseFloat(m[0].replace(',', '.')) : null;
+}
+function parseFileSalute(testo) {
+  const liste = { fc: { ore: [], val: [], righe: [] }, kcal: { ore: [], val: [], righe: [] }, rip: { ore: [], val: [], righe: [] } };
+  let tipo = null, parte = null;
+  for (const raw of String(testo).replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const l = raw.trim(); if (!l) continue;
+    if (l.startsWith('#')) {
+      const h = l.slice(1).toUpperCase();
+      tipo = /RIPOSO|RESTING|BASAL/.test(h) ? 'rip' : /KCAL|ATTIV|ACTIVE|ENERG/.test(h) ? 'kcal' : /FC|CARD|HEART|BPM/.test(h) ? 'fc' : null;
+      parte = /VAL/.test(h) ? 'val' : /ORE|DAT|TIME|ORA/.test(h) ? 'ore' : 'righe';
+      continue;
+    }
+    if (!tipo) continue;
+    const L = liste[tipo];
+    if (parte === 'ore') L.ore.push(parseData(l));
+    else if (parte === 'val') L.val.push(parseValore(l));
+    else { const p = l.split(/[;\t|]/); if (p.length >= 2) L.righe.push([parseData(p.slice(0, -1).join(' ')), parseValore(p[p.length - 1])]); }
+  }
+  const out = {};
+  for (const [k, L] of Object.entries(liste)) {
+    const n = Math.min(L.ore.length, L.val.length), pts = L.righe.slice();
+    for (let i = 0; i < n; i++) pts.push([L.ore[i], L.val[i]]);
+    out[k] = pts.filter(([t, v]) => t != null && v != null && isFinite(v)).sort((x, y) => x[0] - y[0]);
+  }
+  out.fc = out.fc.filter(([, v]) => v >= 25 && v <= 250);
+  return out;
+}
+const fcMassima = () => S.meta.fcMax || (S.meta.eta ? Math.round(208 - 0.7 * S.meta.eta) : null);
+const finestra = a => ({ da: Math.round(+new Date(a.salute?.da || a.inizio) / 1000), a: Math.round(+new Date(a.salute?.a || a.fine || a.inizio) / 1000) });
+// Riepilogo dei dati del Watch nella finestra dell'allenamento. Medie e zone pesate sul tempo (ogni campione vale fino al successivo, max 60 s).
+function analisiSalute(a) {
+  const h = a.salute; if (!h) return null;
+  const w = finestra(a), fc = h.fc.filter(([t]) => t >= w.da && t <= w.a);
+  if (!fc.length) return { vuoto: true, ...w };
+  const fm = fcMassima(), zone = [0, 0, 0, 0, 0];
+  let pesi = 0, somma = 0;
+  fc.forEach(([t, v], i) => {
+    const p = Math.max(1, Math.min(60, (fc[i + 1]?.[0] ?? w.a) - t)); pesi += p; somma += v * p;
+    if (fm) { const r = v / fm; zone[r < 0.6 ? 0 : r < 0.7 ? 1 : r < 0.8 ? 2 : r < 0.9 ? 3 : 4] += p; }
+  });
+  const somma2 = arr => arr.filter(([t]) => t >= w.da && t <= w.a).reduce((x, [, v]) => x + v, 0);
+  const kcalAtt = h.kcal?.length ? somma2(h.kcal) : null, kcalRip = h.rip?.length ? somma2(h.rip) : null;
+  const vals = fc.map(x => x[1]);
+  return { ...w, fc, media: somma / pesi, max: Math.max(...vals), min: Math.min(...vals), kcalAtt, kcalRip,
+    kcalTot: kcalAtt != null && kcalRip != null ? kcalAtt + kcalRip : null, zone: fm ? zone : null, fm };
+}
+// Per serie (solo serie con orario di conferma): picco FC tra 90 s prima e 15 s dopo la conferma; recupero = tempo dalla serie precedente.
+function datiSerieWatch(a, an) {
+  const out = new Map();
+  const sets = svoltiDi(a.id).flatMap(sv => confermate(sv.id)).filter(s => s.ts).map(s => ({ s, t: Math.round(+new Date(s.ts) / 1000) })).sort((x, y) => x.t - y.t);
+  let prec = null;
+  for (const { s, t } of sets) {
+    const fin = an.fc.filter(([u]) => u >= t - 90 && u <= t + 15).map(x => x[1]);
+    out.set(s.id, { picco: fin.length ? Math.max(...fin) : null, rec: prec != null && t > prec ? t - prec : null });
+    if (t > prec || prec == null) prec = t;
+  }
+  return out;
+}
+const mmss = sec => sec == null ? '—' : `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+const hhmm = sec => fmtTime(new Date(sec * 1000).toISOString());
+function graficoFC(an, a) {
+  const W = 340, H = 180, L = 30, R = 8, T = 18, B = 22, t0 = an.da, t1 = Math.max(an.a, t0 + 60);
+  let lo = Math.min(...an.fc.map(x => x[1])), hi = Math.max(...an.fc.map(x => x[1]));
+  lo = Math.floor((lo - 5) / 10) * 10; hi = Math.ceil((hi + 5) / 10) * 10;
+  const X = t => L + ((t - t0) / (t1 - t0)) * (W - L - R), Y = y => T + (1 - (y - lo) / (hi - lo)) * (H - T - B);
+  // Fasce degli esercizi (dalle conferme delle serie)
+  let bande = '';
+  svoltiDi(a.id).forEach((sv, i) => {
+    const ts = confermate(sv.id).filter(s => s.ts).map(s => Math.round(+new Date(s.ts) / 1000)).filter(t => t >= t0 - 120 && t <= t1);
+    if (!ts.length) return;
+    const x0 = X(Math.max(t0, Math.min(...ts) - 90)), x1 = X(Math.min(t1, Math.max(...ts) + 5));
+    const nome = (S.esercizi.get(sv.esercizioId)?.nome || '').slice(0, Math.max(0, Math.floor((x1 - x0) / 5.5)));
+    bande += `<rect class="band ${i % 2 ? 'b2' : ''}" x="${x0.toFixed(1)}" y="${T}" width="${Math.max(2, x1 - x0).toFixed(1)}" height="${H - T - B}"/>`
+      + (nome ? `<text class="bl" x="${(x0 + 2).toFixed(1)}" y="${T - 5}">${esc(nome)}</text>` : '');
+  });
+  const passo = Math.max(1, Math.ceil(an.fc.length / 400)), pts = an.fc.filter((_, i) => i % passo === 0);
+  const path = pts.map(([t, v], i) => `${i ? 'L' : 'M'}${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const righe = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" class="g"/><text x="${L - 5}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end">${Math.round(v)}</text>`).join('');
+  const im = an.fc.find(x => x[1] === an.max);
+  return `<svg class="chart fc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Frequenza cardiaca durante l'allenamento">${bande}${righe}
+    <path class="hr" d="${path}"/>${im ? `<circle class="hrmax" cx="${X(im[0]).toFixed(1)}" cy="${Y(im[1]).toFixed(1)}" r="3.5"/>` : ''}
+    <text x="${L}" y="${H - 5}">${hhmm(t0)}</text><text x="${W - R}" y="${H - 5}" text-anchor="end">${hhmm(t1)}</text></svg>`;
+}
+const ZONE = [['Z1', '< 60%'], ['Z2', '60–70%'], ['Z3', '70–80%'], ['Z4', '80–90%'], ['Z5', '> 90%']];
+function sezioneWatch(a) {
+  const an = analisiSalute(a);
+  const carica = rowBtn(a.salute ? 'Ricarica dati Apple Watch' : 'Carica dati Apple Watch', 'saluteMenu', `data-id="${a.id}"`);
+  if (!an) return `<h2>Apple Watch</h2>${grp(carica + navRowSemplice('Come creare il Comando Rapido', 'guidaSalute'))}`;
+  const azioni = grp(rowBtn('Correggi orari', 'saluteOrari', `data-id="${a.id}"`) + carica + rowBtn('Rimuovi dati Apple Watch', 'saluteRimuovi', `data-id="${a.id}"`, 'danger'));
+  if (an.vuoto) return `<h2>Apple Watch</h2><div class="footnote" style="margin:0 16px 10px">Nessun dato di frequenza cardiaca tra ${hhmm(an.da)} e ${hhmm(an.a)}. Controlla gli orari o carica il file del giorno giusto.</div>${azioni}`;
+  const cella = (t, v, u = '') => `<div><span class="sub">${t}</span><b>${v}${u ? ` <small>${u}</small>` : ''}</b></div>`;
+  const tot = an.zone ? an.zone.reduce((x, y) => x + y, 0) : 0;
+  const zone = an.zone ? `<div class="group zone">${an.zone.map((z, i) => `<div class="zrow"><span class="zl">${ZONE[i][0]} <small>${ZONE[i][1]}</small></span>
+      <span class="zbar"><i class="z${i + 1}" style="width:${tot ? (z / tot * 100).toFixed(1) : 0}%"></i></span><span class="zt">${mmss(z)}</span></div>`).join('')}</div>
+      <div class="footnote">Zone sulla FC massima di ${an.fm} bpm${S.meta.fcMax ? '' : ' (stimata dall\'età)'}.</div>`
+    : `<div class="footnote">Per le zone cardiache imposta l'età o la FC massima in Impostazioni.</div>`;
+  return `<h2>Apple Watch</h2>
+    <div class="stat">${cella('Durata', mmss(an.a - an.da).replace(/:\d+$/, ''), 'min')}${cella('FC media', fmtNum(an.media, 0), 'bpm')}${cella('FC max', an.max, 'bpm')}</div>
+    <div class="stat">${cella('FC min', an.min, 'bpm')}${cella('Kcal attive', an.kcalAtt != null ? fmtNum(an.kcalAtt, 0) : '—')}${cella('Kcal totali', an.kcalTot != null ? fmtNum(an.kcalTot, 0) : '—')}</div>
+    <div class="group chart-wrap">${graficoFC(an, a)}</div>
+    ${zone}
+    <div class="footnote">${plur(an.fc.length, 'campione', 'campioni')} di frequenza cardiaca tra ${hhmm(an.da)} e ${hhmm(an.a)}.</div>
+    ${azioni}`;
+}
+const navRowSemplice = (titolo, s) => `<button class="list-item" data-act="go" data-s="${s}"><div class="grow title">${titolo}</div>${CHEV}</button>`;
+
+// Importazione: con un allenamento indicato si abbina a quello; altrimenti a tutti quelli conclusi che si sovrappongono ai dati.
+async function importaSalute(testo, aId) {
+  const d = parseFileSalute(testo);
+  if (!d.fc.length) return toast('Nel file non ci sono dati di frequenza cardiaca');
+  const candidati = aId ? [S.allenamenti.get(aId)] : conclusi();
+  const ops = [], abbinati = [];
+  for (const a of candidati) {
+    if (!a) continue;
+    const w = finestra({ ...a, salute: aId ? a.salute : null }), margine = 2 * 3600;
+    const dentro = d.fc.filter(([t]) => t >= w.da && t <= w.a).length;
+    if (dentro < (aId ? 1 : 5)) continue;
+    const taglia = arr => arr.filter(([t]) => t >= w.da - margine && t <= w.a + margine);
+    const salute = { importato: adesso(), da: aId && a.salute?.da || null, a: aId && a.salute?.a || null, fc: taglia(d.fc), kcal: taglia(d.kcal), rip: taglia(d.rip) };
+    ops.push(['put', 'allenamenti', { ...a, salute }]); abbinati.push(a);
+  }
+  if (!ops.length) {
+    const t0 = d.fc[0][0], t1 = d.fc[d.fc.length - 1][0], g = t => new Date(t * 1000).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return toast(`Nessun allenamento tra ${g(t0)} e ${g(t1)}`);
+  }
+  await write(ops);
+  toast(abbinati.length === 1 ? `Dati Apple Watch abbinati a ${nomeAllenamento(abbinati[0])}` : `Dati abbinati a ${abbinati.length} allenamenti`);
+  if (abbinati.length === 1 && !aId) go('workoutDetail', { id: abbinati[0].id }); else render();
+}
+function chiediOra(msg, sec) {
+  const v = prompt(msg, hhmm(sec)); if (v == null) return undefined;
+  const m = v.trim().match(/^(\d{1,2})[:.,](\d{2})$/); if (!m || +m[1] > 23 || +m[2] > 59) { toast('Orario non valido (es. 9:30)'); return null; }
+  const d = new Date(sec * 1000); d.setHours(+m[1], +m[2], 0, 0); return d.toISOString();
+}
+Object.assign(ACTIONS, {
+  saluteMenu(d) { NAV.saluteId = d.id || null;
+    openSheet('Dati Apple Watch', [['Scegli il file', 'saluteFile'], ['Incolla dagli appunti', 'saluteIncolla']]); },
+  saluteFile() { $('#sheet').hidden = true; $('#saluteInput').click(); },
+  async saluteIncolla() {
+    $('#sheet').hidden = true;
+    let t = ''; try { t = await navigator.clipboard.readText(); } catch (e) { return toast('Non riesco a leggere gli appunti'); }
+    await importaSalute(t, NAV.saluteId);
+  },
+  async saluteOrari(d) {
+    const a = S.allenamenti.get(d.id), w = finestra(a);
+    const da = chiediOra('Inizio allenamento (ore:minuti)', w.da); if (!da) return;
+    const fine = chiediOra('Fine allenamento (ore:minuti)', w.a); if (!fine) return;
+    if (new Date(fine) <= new Date(da)) return toast('La fine deve essere dopo l\'inizio');
+    await put('allenamenti', { ...a, salute: { ...a.salute, da, a: fine } }); render();
+  },
+  async saluteRimuovi(d) {
+    if (!confirm('Rimuovere i dati Apple Watch da questo allenamento?')) return;
+    const { salute, ...resto } = S.allenamenti.get(d.id); await put('allenamenti', resto); render();
+  },
+  async setEta() {
+    const r = prompt('Età (anni)', S.meta.eta ?? ''); if (r == null) return;
+    if (r.trim() === '') { await setMeta('eta', null); return render(); }
+    const v = parseNum(r); if (v == null || v < 10 || v > 100) return toast('Età non valida');
+    await setMeta('eta', Math.round(v)); render();
+  },
+  async setFcMax() {
+    const r = prompt('FC massima (bpm). Lascia vuoto per stimarla dall\'età.', S.meta.fcMax ?? ''); if (r == null) return;
+    if (r.trim() === '') { await setMeta('fcMax', null); return render(); }
+    const v = parseNum(r); if (v == null || v < 120 || v > 230) return toast('Valore non valido');
+    await setMeta('fcMax', Math.round(v)); render();
+  },
+});
+$('#saluteInput').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (f) await importaSalute(await f.text(), NAV.saluteId);
+});
+
+SCREENS.guidaSalute = () => {
+  topbar('Comando Rapido');
+  const passo = (n, html) => `<div class="step"><span class="stepn">${n}</span><div>${html}</div></div>`;
+  return `<div class="group guide">
+    ${passo(1, 'Apri <b>Comandi Rapidi</b>, tocca <b>+</b> e chiama il comando <b>Palestra Salute</b>.')}
+    ${passo(2, 'Aggiungi l\'azione <b>Trova campioni di salute</b>. Tipo: <b>Frequenza cardiaca</b>. Aggiungi il filtro <b>Data di inizio · è oggi</b>. Ordina per <b>Data di inizio</b>, dal meno recente. Limite disattivato.')}
+    ${passo(3, 'Aggiungi di nuovo <b>Trova campioni di salute</b>, con tipo <b>Energia attiva</b> e lo stesso filtro <b>è oggi</b>.')}
+    ${passo(4, 'Facoltativo, per le kcal totali: una terza <b>Trova campioni di salute</b> con tipo <b>Energia a riposo</b>.')}
+    ${passo(5, `Aggiungi l'azione <b>Testo</b> e scrivi le righe qui sotto. Al posto di ogni [ ] inserisci la variabile con <b>Seleziona variabile</b> e tocca l'uscita del passo indicato; poi tocca la variabile e scegli la proprietà.
+      <pre>#FC_ORE
+[passo 2 → Data di inizio]
+#FC_VALORI
+[passo 2 → Valore]
+#KCAL_ORE
+[passo 3 → Data di inizio]
+#KCAL_VALORI
+[passo 3 → Valore]
+#RIPOSO_ORE
+[passo 4 → Data di inizio]
+#RIPOSO_VALORI
+[passo 4 → Valore]</pre>
+      Per le <b>Data di inizio</b> imposta <b>Formato data: ISO 8601</b> con <b>Includi ora</b> attivo. Senza il passo 4 ometti le ultime quattro righe.`)}
+    ${passo(6, 'Aggiungi <b>Imposta nome</b> con nome <b>Salute.txt</b>, poi <b>Salva file</b> con <b>Chiedi dove salvare</b> attivo.')}
+    ${passo(7, 'Dopo l\'allenamento esegui il comando e salva il file. Poi in Palestra apri l\'allenamento in Storico e tocca <b>Carica dati Apple Watch</b>.')}
+  </div>
+  <div class="footnote">In alternativa al passo 6 puoi usare <b>Copia negli appunti</b> e poi, nell'app, <b>Incolla dagli appunti</b>. Il comando legge i dati di tutta la giornata: l'app tiene solo quelli tra inizio e fine dell'allenamento.</div>`;
+};
+
 // ---------- Avvio ----------
 (async function init() {
   try {
@@ -1238,4 +1467,4 @@ $('#restoreInput').addEventListener('change', async e => {
   }
 })();
 
-window.__palestra = { S, write, prossimo, buildCSV, buildBackup, ripristina, statsSerie, e1rm, ultimaVolta, recordDi, kgEff }; // per i test
+window.__palestra = { S, write, prossimo, parseFileSalute, buildCSV, buildBackup, ripristina, statsSerie, e1rm, ultimaVolta, recordDi, kgEff }; // per i test
