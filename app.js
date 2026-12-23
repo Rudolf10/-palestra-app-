@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.6';
+const APP_VERSION = '2.7';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -303,26 +303,14 @@ SCREENS.oggi = () => {
 };
 
 // ---------- Allenamento ----------
-// Valori di partenza (doppia progressione):
-// - con obiettivo di scheda: se l'ultima volta tutte le serie di lavoro hanno raggiunto ripMax → +passo kg e ripMin,
-//   altrimenti stesso carico e una ripetizione in più (entro ripMin…ripMax); numero di serie = quello della scheda;
-// - senza obiettivo: si ripete l'ultima volta; mai fatto: serie vuote con ripMin.
+// Valori di partenza: gli stessi kg e ripetizioni dell'ultima volta che hai fatto l'esercizio, serie per serie
+// (riscaldamento compreso). Se la scheda prevede più serie, l'ultima viene ripetuta. Mai fatto: serie vuote.
 function precompila(esId, a, voce) {
-  const es = S.esercizi.get(esId);
   const uv = a.stato === 'in_corso' ? ultimaVolta(esId, a) : null;
-  if (!uv) return Array.from({ length: voce?.serie || 1 }, () => ({ kg: null, rip: voce?.ripMin ?? null, tipo: 'lavoro' }));
+  if (!uv) return Array.from({ length: voce?.serie || 1 }, () => ({ kg: null, rip: null, tipo: 'lavoro' }));
   const risc = uv.sets.filter(s => s.tipo === 'risc').map(s => ({ kg: s.kg, rip: s.rip, tipo: 'risc' }));
-  let lav = lavoro(uv.sets).map(s => ({ kg: s.kg, rip: s.rip, tipo: 'lavoro' }));
-  if (!voce || !lav.length) return [...risc, ...lav];
-  const serie = voce.serie || lav.length, ripMin = voce.ripMin || 1, ripMax = Math.max(ripMin, voce.ripMax || ripMin);
-  const corpoLibero = es?.tipo === 'corpo' && lav.every(s => !s.kg || s.kg <= 0);
-  const completa = lav.length >= serie && lav.slice(0, serie).every(s => (s.rip || 0) >= ripMax);
-  const passo = es?.passoKg || 2.5;
-  lav = lav.slice(0, serie);
-  while (lav.length < serie) lav.push({ ...lav[lav.length - 1] });
-  lav = lav.map(s => corpoLibero ? { kg: s.kg, rip: completa ? (s.rip || 0) + 1 : Math.min(ripMax, Math.max(ripMin, (s.rip || 0) + 1)), tipo: 'lavoro' }
-    : completa ? { kg: s.kg == null ? null : round(s.kg + passo, 2), rip: ripMin, tipo: 'lavoro' }
-    : { kg: s.kg, rip: Math.min(ripMax, Math.max(ripMin, (s.rip || 0) + 1)), tipo: 'lavoro' });
+  const lav = lavoro(uv.sets).map(s => ({ kg: s.kg, rip: s.rip, tipo: 'lavoro' }));
+  while (voce?.serie && lav.length && lav.length < voce.serie) lav.push({ ...lav[lav.length - 1] });
   return [...risc, ...lav];
 }
 function opsNuovoSvolto(a, esId, ordine) {
