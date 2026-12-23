@@ -1,6 +1,6 @@
 'use strict';
 /* Palestra – registro allenamenti (PWA offline). Tutti i dati restano sul dispositivo (IndexedDB). */
-const APP_VERSION = '2.7';
+const APP_VERSION = '2.8';
 
 // ---------- Utilità ----------
 const $ = sel => document.querySelector(sel);
@@ -144,10 +144,11 @@ function statsSerie(sets, es, a) {
   const w = lavoro(sets);
   if (!w.length) return { max: null, volume: 0, e1rm: null };
   const eff = w.map(s => ({ kg: kgEff(s.kg, es, a), rip: s.rip }));
+  const effDrop = w.flatMap(s => (s.drop || []).map(d => ({ kg: kgEff(d.kg, es, a), rip: d.rip || 0 })));
   const stime = eff.map(s => e1rm(s.kg, s.rip)).filter(v => v != null);
   return {
     max: Math.max(...eff.map(s => s.kg)),
-    volume: eff.reduce((t, s) => t + Math.max(0, s.kg) * s.rip, 0),
+    volume: [...eff, ...effDrop].reduce((t, s) => t + Math.max(0, s.kg) * s.rip, 0),
     e1rm: stime.length ? Math.max(...stime) : null,
   };
 }
@@ -173,8 +174,10 @@ function recordDi(sv) {
   }
   return out;
 }
+// Drop set: i segmenti successivi al primo sono in s.drop = [{kg, rip}, …]
+const fmtDrop = s => (s.drop || []).map(d => ` › ${fmtNum(d.kg, 2)}×${d.rip ?? '–'}`).join('');
 const riassunto = (sets, conRisc = false) => (conRisc ? sets : lavoro(sets))
-  .map(s => `${s.tipo === 'risc' ? 'R ' : ''}${fmtNum(s.kg, 2)}×${s.rip}`).join(' · ');
+  .map(s => `${s.tipo === 'risc' ? 'R ' : ''}${fmtNum(s.kg, 2)}×${s.rip}${fmtDrop(s)}`).join(' · ');
 const nomeGruppi = ids => ids.map(id => S.gruppi.get(id)?.nome).filter(Boolean).join(' + ') || 'Allenamento';
 const nomeAllenamento = a => (a.schedaId && S.schede.get(a.schedaId)?.nome) || nomeGruppi(a.gruppiIds || []);
 const voceScheda = (a, esId) => (a.bloccoId && S.schede.get(a.bloccoId)?.voci.find(v => v.esercizioId === esId))
@@ -309,15 +312,15 @@ function precompila(esId, a, voce) {
   const uv = a.stato === 'in_corso' ? ultimaVolta(esId, a) : null;
   if (!uv) return Array.from({ length: voce?.serie || 1 }, () => ({ kg: null, rip: null, tipo: 'lavoro' }));
   const risc = uv.sets.filter(s => s.tipo === 'risc').map(s => ({ kg: s.kg, rip: s.rip, tipo: 'risc' }));
-  const lav = lavoro(uv.sets).map(s => ({ kg: s.kg, rip: s.rip, tipo: 'lavoro' }));
-  while (voce?.serie && lav.length && lav.length < voce.serie) lav.push({ ...lav[lav.length - 1] });
+  const lav = lavoro(uv.sets).map(s => ({ kg: s.kg, rip: s.rip, tipo: 'lavoro', ...(s.drop?.length ? { drop: s.drop.map(d => ({ ...d })) } : {}) }));
+  while (voce?.serie && lav.length && lav.length < voce.serie) { const u = lav[lav.length - 1]; lav.push({ ...u, ...(u.drop ? { drop: u.drop.map(d => ({ ...d })) } : {}) }); }
   return [...risc, ...lav];
 }
 function opsNuovoSvolto(a, esId, ordine) {
   const sv = { id: uid(), allenamentoId: a.id, esercizioId: esId, ordine, nota: '', ss: null };
   const ops = [['put', 'svolti', sv]];
   precompila(esId, a, voceScheda(a, esId)).forEach((b, i) =>
-    ops.push(['put', 'serie', { id: uid(), svoltoId: sv.id, n: i + 1, kg: b.kg, rip: b.rip, tipo: b.tipo, confermata: false }]));
+    ops.push(['put', 'serie', { id: uid(), svoltoId: sv.id, n: i + 1, kg: b.kg, rip: b.rip, tipo: b.tipo, ...(b.drop ? { drop: b.drop } : {}), confermata: false }]));
   return { sv, ops };
 }
 async function avviaAllenamento({ schedaId = null, gruppiIds = [] }) {
@@ -397,6 +400,10 @@ function valida(s, es) {
   const min = es?.tipo === 'corpo' ? -200 : 0;
   if (s.kg == null || s.kg < min || s.kg > 500) return es?.tipo === 'corpo' ? 'Zavorra da −200 a 500 kg' : 'Inserisci i kg (0–500)';
   if (!(s.rip >= 1 && s.rip <= 100) || !Number.isInteger(s.rip)) return 'Ripetizioni da 1 a 100';
+  for (const [i, d] of (s.drop || []).entries()) {
+    if (d.kg == null || d.kg < min || d.kg > 500) return `Drop ${i + 1}: inserisci i kg`;
+    if (!(d.rip >= 1 && d.rip <= 100) || !Number.isInteger(d.rip)) return `Drop ${i + 1}: inserisci le ripetizioni`;
+  }
   return true;
 }
 SCREENS.exercise = ({ sv: svId }) => {
@@ -421,7 +428,7 @@ SCREENS.exercise = ({ sv: svId }) => {
         <div class="stepper"><button data-act="step" data-id="${x.id}" data-f="rip" data-d="-1" aria-label="meno">−</button>
           <label class="field"><input inputmode="numeric" data-input="rip" data-id="${x.id}" value="${x.rip == null ? '' : x.rip}" placeholder="${v ? v.ripMin : 0}"><span class="unit">rip</span></label>
           <button data-act="step" data-id="${x.id}" data-f="rip" data-d="1" aria-label="più">+</button></div>
-      </div><button class="check" data-act="confirm" data-id="${x.id}" aria-label="conferma">
+      ${x.drop?.length ? `<div class="sub droptxt">Drop${fmtDrop(x)}</div>` : ''}</div><button class="check" data-act="confirm" data-id="${x.id}" aria-label="conferma">
         <svg viewBox="0 0 24 24" width="26" height="26"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
     </div>`;
   }).join('');
@@ -462,7 +469,7 @@ SCREENS.workoutDetail = ({ id }) => {
   const an = analisiSalute(a), ws = an && !an.vuoto ? datiSerieWatch(a, an) : new Map();
   const blocchi = svolti.map(sv => {
     const es = S.esercizi.get(sv.esercizioId), sets = confermate(sv.id), st = statsSerie(sets, es, a), pr = recordDi(sv);
-    const righe = sets.map(s => `<span class="${s.tipo === 'risc' ? 'risc' : ''}">${s.tipo === 'risc' ? 'R ' : ''}${fmtNum(s.kg, 2)}×${s.rip}${ws.get(s.id)?.picco ? ` <span class="hrs">♥${ws.get(s.id).picco}</span>` : ''}${pr.has(s.id) ? ' <span class="pr">PR</span>' : ''}</span>`).join(' · ');
+    const righe = sets.map(s => `<span class="${s.tipo === 'risc' ? 'risc' : ''}">${s.tipo === 'risc' ? 'R ' : ''}${fmtNum(s.kg, 2)}×${s.rip}${fmtDrop(s)}${ws.get(s.id)?.picco ? ` <span class="hrs">♥${ws.get(s.id).picco}</span>` : ''}${pr.has(s.id) ? ' <span class="pr">PR</span>' : ''}</span>`).join(' · ');
     const recs = sets.map(s => ws.get(s.id)?.rec).filter((r, i) => r != null && i > 0 && r < 900);
     const recMedio = recs.length ? recs.reduce((x, y) => x + y, 0) / recs.length : null;
     return `<button class="list-item" data-act="go" data-s="exerciseHistory" data-id="${sv.esercizioId}">
@@ -965,6 +972,9 @@ function buildCSV() {
           risc ? '' : n(Math.max(0, k) * s.rip), risc ? '' : n(e1rm(k, s.rip), 1), pr.has(s.id) ? 'PR' : '', n(a.pesoCorporeo, 1), sv.nota, a.nota, a.id,
           an && !an.vuoto ? n(an.media, 0) : '', an && !an.vuoto ? an.max : '', an && !an.vuoto ? n(an.kcalAtt, 0) : '',
           ps.get(s.id)?.picco ?? '', ps.get(s.id)?.rec ?? '']);
+        (s.drop || []).forEach((dr, i) => { const kd = kgEff(dr.kg, es, a);
+          righe.push([data, fmtTime(a.inizio), S.schede.get(a.schedaId)?.nome || '', nomeGruppi(a.gruppiIds || []), S.gruppi.get(es?.gruppoId)?.nome || '',
+            es?.nome || '', TIPI[es?.tipo] || '', `${s.n}.${i + 1}`, 'Drop', n(dr.kg), n(kd), dr.rip, n(Math.max(0, kd) * (dr.rip || 0)), '', '', n(a.pesoCorporeo, 1), sv.nota, a.nota, a.id, '', '', '', '', '']); });
       }
     }
   }
@@ -1019,6 +1029,7 @@ function prossimo(aid, daSvId) {
   return null;
 }
 const strVal = (s, f) => s[f] == null ? '' : f === 'kg' ? fmtNum(s.kg, 2) : String(s.rip);
+const segDi = (s, k) => (k && s.drop?.[k - 1]) || s;
 function focusState(svId) {
   const sets = serieDi(svId);
   let f = NAV.f;
@@ -1041,7 +1052,10 @@ SCREENS.focus = ({ sv: svId }) => {
   const svolti = svoltiDi(a.id);
   const uv = ultimaVolta(es.id, a), ref = uv?.sets[iSet], pr = recordDi(sv);
   const risc = cur.tipo === 'risc';
-  const val = fld => (f.field === fld && f.buf != null) ? f.buf : strVal(cur, fld);
+  if (f.seg && !cur.drop?.[f.seg - 1]) f.seg = 0;
+  const seg = segDi(cur, f.seg);
+  const val = fld => (f.field === fld && f.buf != null) ? f.buf : strVal(seg, fld);
+  const segs = cur.drop?.length ? `<div class="segs">${[cur, ...cur.drop].map((x, k) => `${k ? '<span class="sep">›</span>' : ''}<button class="seg-chip ${(f.seg || 0) === k ? 'on' : ''}" data-act="fSeg" data-k="${k}">${x.kg == null ? '–' : fmtNum(x.kg, 2)}×${x.rip ?? '–'}</button>`).join('')}</div>` : '';
   const box = (fld, unit) => `<button class="vbox ${f.field === fld ? 'on' : ''}" data-act="fField" data-f="${fld}">
       <span class="vnum">${esc(val(fld)) || '<span class="ph">–</span>'}</span><span class="vunit">${unit}</span></button>`;
   let nL = 0;
@@ -1052,16 +1066,17 @@ SCREENS.focus = ({ sv: svId }) => {
   // Tastierino 4 colonne: 1 2 3 ⌫ / 4 5 6 (, o ±) / 7 8 9 [Kg↔Rip] / 0 [Kg↔Rip]
   const tasti = ['1', '2', '3', '⌫', '4', '5', '6', es.tipo === 'corpo' && f.field === 'kg' ? '±' : (f.field === 'kg' ? ',' : ''), '7', '8', '9', '0'];
   const lab = etichetteSuperserie(svolti).get(sv.id);
-  const info = `${lab ? `<span class="ss">${lab}</span> ` : ''}${risc ? '<span class="risc-tag">Riscaldamento</span> · ' : ''}${ref ? `Ultima: <b>${fmtNum(ref.kg, 2)} × ${ref.rip}</b>` : 'Prima volta'}${pr.has(cur.id) ? ' <span class="pr">PR</span>' : ''}`;
+  const info = `${lab ? `<span class="ss">${lab}</span> ` : ''}${f.seg ? `<span class="risc-tag drop-tag">Drop ${f.seg}</span> · ` : ''}${risc ? '<span class="risc-tag">Riscaldamento</span> · ' : ''}${ref ? `Ultima: <b>${fmtNum(ref.kg, 2)} × ${ref.rip}${fmtDrop(ref)}</b>` : 'Prima volta'}${pr.has(cur.id) ? ' <span class="pr">PR</span>' : ''}`;
   return `<div class="focus">
     <div class="finfo">${info}</div>
     <div class="vboxes ${cur.confermata ? 'confirmed' : ''} ${risc ? 'warmup' : ''}">${box('kg', es.tipo === 'corpo' ? 'kg zavorra' : 'kg')}${box('rip', 'rip')}</div>
-    <div class="sdots">${dots}</div>
+    ${segs}<div class="sdots">${dots}</div>
     <div class="keypad">${tasti.map(k => k ? `<button data-act="key" data-k="${k}"${k === '0' ? ' class="k0"' : ''}>${k}</button>` : '<span></span>').join('')}
       <button class="ktoggle" data-act="fField" data-f="${f.field === 'kg' ? 'rip' : 'kg'}">${f.field === 'kg' ? 'Rip<span>›</span>' : '<span>‹</span>Kg'}</button></div>
     ${cur.confermata
       ? `<button class="btn fconfirm done" data-act="fAvanti">Serie confermata · Avanti ›</button>`
       : `<div class="frow"><button class="mult ${(NAV.fMult || 1) > 1 ? 'on' : ''}" data-act="fMult" aria-label="Numero di serie uguali">×${NAV.fMult || 1}</button>
+        <button class="mult drop" data-act="fAddDrop" aria-label="Aggiungi drop">+ Drop</button>
         <button class="btn fconfirm" data-act="fConfirm"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>${(NAV.fMult || 1) > 1 ? `Conferma ${NAV.fMult} serie` : 'Conferma serie'}</button></div>`}
   </div>`;
 };
@@ -1093,11 +1108,12 @@ function avanza(svId) {
   }
   NAV.f = null; toast('Tutte le serie confermate'); back();
 }
-function salvaValore(s, field, v) {
+function salvaValore(s, field, v, seg = 0) {
   const es = S.esercizi.get(S.svolti.get(s.svoltoId).esercizioId);
   if (v != null) v = field === 'rip' ? Math.min(100, Math.max(0, Math.round(v))) : Math.min(500, Math.max(es.tipo === 'corpo' ? -200 : 0, round(v, 2)));
-  if (s.confermata && valida({ ...s, [field]: v }, es) !== true) return Promise.resolve();
-  return put('serie', { ...s, [field]: v });
+  const nuova = seg ? { ...s, drop: s.drop.map((d, i) => i === seg - 1 ? { ...d, [field]: v } : d) } : { ...s, [field]: v };
+  if (s.confermata && valida(nuova, es) !== true) return Promise.resolve();
+  return put('serie', nuova);
 }
 function openSheet(titolo, voci) {
   const el = $('#sheet');
@@ -1115,20 +1131,34 @@ Object.assign(ACTIONS, {
   async setOpt(d) { await setMeta(d.k, d.v); render(); },
   closeSheet: () => { $('#sheet').hidden = true; },
   fField(d) { Object.assign(NAV.f, { field: d.f, buf: null, fresh: true }); render(); },
+  fSeg(d) { Object.assign(NAV.f, { seg: +d.k, field: 'kg', buf: null, fresh: true }); render(); },
+  async fAddDrop() {
+    const f = NAV.f, s = S.serie.get(f.setId);
+    await put('serie', { ...s, drop: [...(s.drop || []), { kg: null, rip: null }] });
+    Object.assign(f, { seg: (s.drop?.length || 0) + 1, field: 'kg', buf: null, fresh: true }); render();
+  },
+  async togliDrop(d) {
+    $('#sheet').hidden = true;
+    const s = S.serie.get(d.id); if (!s?.drop?.length) return;
+    const drop = s.drop.slice(0, -1);
+    const { drop: _, ...resto } = s;
+    await put('serie', drop.length ? { ...s, drop } : resto);
+    if (NAV.f) NAV.f.seg = 0; render();
+  },
   fMult() { NAV.fMult = (NAV.fMult || 1) >= 10 ? 1 : (NAV.fMult || 1) + 1; render(); },
   fSet(d) { NAV.fMult = 1; NAV.f = { sv: S.serie.get(d.id).svoltoId, setId: d.id, field: 'kg', buf: null, fresh: true }; render(); },
   async key(d) {
-    const f = NAV.f, s = S.serie.get(f.setId), fld = f.field, k = d.k;
-    let b = f.fresh ? '' : (f.buf ?? strVal(s, fld));
-    if (k === '⌫') b = f.fresh ? strVal(s, fld).slice(0, -1) : b.slice(0, -1);
+    const f = NAV.f, s = S.serie.get(f.setId), fld = f.field, k = d.k, sg = segDi(s, f.seg);
+    let b = f.fresh ? '' : (f.buf ?? strVal(sg, fld));
+    if (k === '⌫') b = f.fresh ? strVal(sg, fld).slice(0, -1) : b.slice(0, -1);
     else if (k === ',') { if (!b.includes(',')) b = (b === '' || b === '-' ? b + '0' : b) + ','; }
-    else if (k === '±') { const base = f.fresh ? strVal(s, fld) : b; b = base.startsWith('-') ? base.slice(1) : '-' + base; }
+    else if (k === '±') { const base = f.fresh ? strVal(sg, fld) : b; b = base.startsWith('-') ? base.slice(1) : '-' + base; }
     else {
       const dec = b.includes(',') ? b.split(',')[1].length : 0;
       if (fld === 'rip' ? b.length < 3 : (b.replace('-', '').length < 6 && dec < 2)) b = (b === '0' ? '' : b === '-0' ? '-' : b) + k;
     }
     f.buf = b; f.fresh = false;
-    await salvaValore(s, fld, parseNum(b));
+    await salvaValore(s, fld, parseNum(b), f.seg || 0);
     render();
   },
   async fConfirm() {
@@ -1139,11 +1169,12 @@ Object.assign(ACTIONS, {
     const n = NAV.fMult || 1; NAV.fMult = 1;
     const tutte = serieDi(s.svoltoId), dopo = tutte.slice(tutte.indexOf(s) + 1).filter(x => !x.confermata).slice(0, n - 1);
     const ts = adesso(), ops = [['put', 'serie', { ...s, confermata: true, ts }]];
-    dopo.forEach(x => ops.push(['put', 'serie', { ...x, kg: s.kg, rip: s.rip, tipo: s.tipo, confermata: true, ts }]));
+    const cp = s.drop?.length ? { drop: s.drop.map(d => ({ ...d })) } : {};
+    dopo.forEach(x => ops.push(['put', 'serie', { ...x, kg: s.kg, rip: s.rip, tipo: s.tipo, ...cp, confermata: true, ts }]));
     let ultimo = dopo.length ? dopo[dopo.length - 1].id : s.id;
     for (let k = dopo.length; k < n - 1; k++) {
       const id = uid(); ultimo = id;
-      ops.push(['put', 'serie', { id, svoltoId: s.svoltoId, n: tutte.length + 1 + k - dopo.length, kg: s.kg, rip: s.rip, tipo: s.tipo, confermata: true, ts }]);
+      ops.push(['put', 'serie', { id, svoltoId: s.svoltoId, n: tutte.length + 1 + k - dopo.length, kg: s.kg, rip: s.rip, tipo: s.tipo, ...cp, confermata: true, ts }]);
     }
     await write(ops);
     if (n > 1) toast(`${n} serie confermate`);
@@ -1155,6 +1186,7 @@ Object.assign(ACTIONS, {
     openSheet(s ? `${s.tipo === 'risc' ? 'Riscaldamento' : 'Serie'} ${serieDi(sv).indexOf(s) + 1}` : '', [
       s && [s.tipo === 'risc' ? 'Segna come serie di lavoro' : 'Segna come riscaldamento', 'toggleRisc', `data-id="${s.id}"`],
       ['Aggiungi serie', 'fAddSet'],
+      s?.drop?.length && ['Togli l\'ultimo drop', 'togliDrop', `data-id="${s.id}"`],
       s?.confermata && ['Togli la conferma', 'unconfirm', `data-id="${s.id}"`],
       s && ['Elimina serie', 'fDelSet', `data-id="${s.id}"`, 'danger'],
       ['Nota esercizio', 'fNota', `data-sv="${sv}"`],
@@ -1163,6 +1195,7 @@ Object.assign(ACTIONS, {
   sheetSet(d) {
     const s = S.serie.get(d.id);
     openSheet('', [[s.tipo === 'risc' ? 'Segna come serie di lavoro' : 'Segna come riscaldamento', 'toggleRisc', `data-id="${s.id}"`],
+      s.drop?.length && ['Togli l\'ultimo drop', 'togliDrop', `data-id="${s.id}"`],
       ['Elimina serie', 'delSet', `data-id="${s.id}"`, 'danger']]);
   },
   async fAddSet() {

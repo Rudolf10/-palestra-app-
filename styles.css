@@ -322,3 +322,14 @@ body.big .stepper > button { width: 42px; height: 42px; }
 #progress small { color: var(--muted); }
 #progress .spin { width: 28px; height: 28px; margin: 0 auto 12px; border-radius: 50%; border: 3px solid var(--fill2); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- 2.8: drop set ---------- */
+.frow .mult { width: 62px; }
+.frow .mult.drop { width: 78px; font-size: 16px; color: var(--accent); }
+.frow .fconfirm { white-space: nowrap; font-size: 17px; }
+.segs { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; margin: 2px 0 -2px; }
+.segs .sep { color: var(--muted); font-size: 18px; }
+.seg-chip { padding: 6px 12px; border-radius: 999px; background: var(--card); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.seg-chip.on { background: var(--accent); color: #fff; }
+.drop-tag { color: #af52de; }
+.droptxt { margin-top: 6px; }
